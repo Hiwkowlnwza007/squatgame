@@ -305,7 +305,10 @@ class App:
             if not 1 <= n <= len(steps):
                 return False
             self.active_checks, self.last_rep = steps[n - 1]["check_ids"], None
-            self.out.emit({"type": "tutorial_step", **steps[n - 1], "t": round(t, 3)})
+            ev = {"type": "tutorial_step", **steps[n - 1], "t": round(t, 3)}
+            if self.mode == "front":                          # หน้าตรงวัดศีรษะ/หน้าแข้ง/ลำตัวโน้มไม่ได้ → ขั้นสอนจะได้ unmeasured เสมอ
+                ev["warning"] = "โหมดกล้อง front วัดบางข้อไม่ได้ (ผ่านขั้นสอนไม่ได้) ให้ใช้ --mode oblique"
+            self.out.emit(ev)
             return True
         if cmd == "set_checks":
             ids = sc.normalize_check_ids(args.get("ids"))
@@ -443,9 +446,9 @@ class App:
         if active is not None:
             # "ผ่านขั้นสอน" ต้องวัดได้จริง: ข้อที่วัดไม่ได้/ความเชื่อถือต่ำ (ไม่ถูกนับโทษ) ไม่ใช่ "ผ่าน" → แยกเป็น unmeasured
             # (ข้อ 2 อกเป็น proxy ความเชื่อถือต่ำเสมอ ไม่นับ)
-            unm = [r["id"] for r in results if r["id"] != 2 and (r["ok"] is None or r["confidence"] == "low")]
+            status, unm = sc.step_status(results, payload["penalty_ids"], bool(self.base.fwd_known))
             payload["unmeasured_ids"] = unm
-            payload["step_status"] = "failed" if payload["penalty_ids"] else ("unmeasured" if unm else "passed")
+            payload["step_status"] = status
         path = None
         if self.recorder is not None:
             rid = payload["rep_id"]
@@ -510,14 +513,17 @@ class App:
                 col = {"PERFECT": (0, 255, 0), "GOOD": (0, 255, 255), "BAD": (0, 0, 255)}[lr["quality"]]
                 T(disp, f"ครั้งที่ {lr['rep_id']}: {lr['quality']}", (16, 50), 26, col)
                 # บอกว่าผิดข้อไหน/ต้องแก้ยังไง เป็นคำธรรมดา (ล่างซ้าย กันชนกับป้ายเตือนสดด้านบน) แสดงค้างจนจบรอบถัดไป
-                font, rows = self.tt._font(22), []
-                for a in (lr.get("annotations") or []):
-                    for ln in cr._wrap(f"{a['name']}: {a['what_wrong']}", font, w - 40):
-                        rows.append((ln, (80, 80, 255)))
-                    if a.get("detail"):
-                        for ln in cr._wrap("   " + a["detail"], font, w - 40):
-                            rows.append((ln, (255, 255, 255)))
-                rows = rows[:6]
+                key = (lr.get("rep_id"), w)
+                if getattr(self, "_hud_key", None) != key:        # ตัดบรรทัดครั้งเดียวต่อรอบ/ขนาดจอ (ทุกเฟรมช้า ~12 ms)
+                    font, rows = self.tt._font(22), []
+                    for a in (lr.get("annotations") or []):
+                        for ln in cr._wrap(f"{a.get('name', '')}: {a.get('what_wrong', '')}", font, w - 40):
+                            rows.append((ln, (80, 80, 255)))
+                        if a.get("detail"):
+                            for ln in cr._wrap("   " + a["detail"], font, w - 40):
+                                rows.append((ln, (255, 255, 255)))
+                    self._hud_key, self._hud_rows = key, rows[:6]
+                rows = self._hud_rows
                 if rows:
                     y0 = h - 40 - 30 * len(rows)
                     ov = disp.copy()
@@ -627,7 +633,7 @@ def read_commands(sock) -> list:
             obj = json.loads(text)
             cmd = obj.get("cmd", "")
             args = {k: v for k, v in obj.items() if k != "cmd"}
-        except (ValueError, AttributeError):
+        except (ValueError, AttributeError, RecursionError):      # JSON เสีย/ซ้อนลึกเกิน → ถือเป็นข้อความเปล่า (ไม่รู้จัก = ถูกทิ้ง)
             cmd = text
         if cmd in COMMANDS:
             out.append(cmd)
@@ -718,7 +724,11 @@ def main(argv=None, source=None):
             if not args.headless:
                 cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
             while not app.quit:
-                for cmd in read_commands(cmd_sock):
+                try:
+                    cmds = read_commands(cmd_sock)
+                except Exception:                                 # noqa: BLE001  อ่านคำสั่งพังต้องไม่ทำให้โปรแกรมล่ม
+                    cmds = []
+                for cmd in cmds:
                     try:                                          # คำสั่งแปลกจากเกมต้องไม่ทำให้โปรแกรมล่ม
                         if isinstance(cmd, tuple):
                             app.command(cmd[0], app.last_t, cmd[1])

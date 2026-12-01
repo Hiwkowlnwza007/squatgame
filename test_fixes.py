@@ -594,6 +594,47 @@ def main():
     ok &= check("detail_text ข้อ 8: เวลาใกล้เกณฑ์ไม่ปัดจนขัดกัน (0.37 → '0.37' ไม่ใช่ '0.4')",
                 "0.37" in (sc.detail_text({"id": 8, "value": 0.37, "issues": ["x"]}) or ""))
 
+    # 20) ผลตรวจ reviewer รอบ 7
+    srv3 = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); srv3.bind(("127.0.0.1", 0)); srv3.setblocking(False)
+    tx3 = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    for payload in (b"[" * 4000, b'{"cmd":"pause"}\x00', b'{"cmd":["start"]}', b"\xff\xfe\x00", b'{"cmd":"set_checks","ids":' + b"[" * 3000):
+        tx3.sendto(payload, srv3.getsockname())
+    tx3.sendto(b"quit", srv3.getsockname())
+    import time as _t3; _t3.sleep(0.05)
+    try:
+        got3 = sd.read_commands(srv3)
+        err3 = None
+    except Exception as exc:                              # noqa: BLE001
+        got3, err3 = None, repr(exc)
+    ok &= check("read_commands: JSON ซ้อนลึก/ไบนารี/ชนิดแปลก ไม่โยน exception และยังอ่านคำสั่งที่ถูกต้องที่ตามมาได้",
+                err3 is None and got3 is not None and "quit" in got3, str(err3 or got3))
+    srv3.close(); tx3.close()
+
+    def R(i, ok_, conf="high"):
+        return {"id": i, "ok": ok_, "confidence": conf}
+    ok &= check("step_status: ทุกข้อวัดได้และไม่ผิด → passed",
+                sc.step_status([R(1, True, "medium"), R(2, False, "low")], []) == ("passed", []))
+    ok &= check("step_status: มีข้อถูกนับโทษ → failed",
+                sc.step_status([R(1, False, "medium")], [1])[0] == "failed")
+    ok &= check("step_status: วัดไม่ได้ (ok=None) หรือความเชื่อถือต่ำ (รวมผิดแต่ low) → unmeasured ไม่ใช่ passed",
+                sc.step_status([R(1, None, "low")], []) == ("unmeasured", [1])
+                and sc.step_status([R(1, True, "low")], []) == ("unmeasured", [1])
+                and sc.step_status([R(1, False, "low")], []) == ("unmeasured", [1]))
+    ok &= check("step_status: เลือกแต่ข้อ 2 (ประมาณค่า) → unmeasured ไม่ใช่ passed", sc.step_status([R(2, True, "low")], [])[0] == "unmeasured"
+                and sc.step_status([], [])[0] == "unmeasured")
+    ok &= check("step_status: มองไม่เห็นเท้า ข้อ 3/10 วัดได้ไม่ครบ → unmeasured",
+                sc.step_status([R(3, True, "medium")], [], fwd_known=False) == ("unmeasured", [3])
+                and sc.step_status([R(3, True, "medium")], [], fwd_known=True)[0] == "passed")
+    with tempfile.TemporaryDirectory() as tmp:
+        app = make_app(tmp, ("--mode", "front"))
+        app.command("tutorial_step", 1.0, {"step": 2})
+        ev = [e for e in app.out.log if e["type"] == "tutorial_step"]
+        ok &= check("tutorial_step ในโหมด front → มี warning ว่าผ่านขั้นสอนไม่ได้", ev and "front" in ev[0].get("warning", ""), str(ev))
+        app2 = make_app(tmp)
+        app2.command("tutorial_step", 1.0, {"step": 2})
+        ev2 = [e for e in app2.out.log if e["type"] == "tutorial_step"]
+        ok &= check("tutorial_step ในโหมด oblique → ไม่มี warning", ev2 and "warning" not in ev2[0])
+
     print("\nผลรวม:", "ผ่านทั้งหมด" if ok else "มีข้อไม่ผ่าน")
     sys.exit(0 if ok else 1)
 

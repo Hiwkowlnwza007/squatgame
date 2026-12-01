@@ -214,6 +214,20 @@ def as_int(x) -> int | None:
     return None
 
 
+def step_status(results: list, penalty_ids: list, fwd_known: bool = True) -> tuple:
+    """ผลขั้นสอน: ("passed" | "failed" | "unmeasured", unmeasured_ids)
+    - failed = มีข้อที่ถูกนับโทษ
+    - unmeasured = ไม่มีข้อถูกนับโทษ แต่มีข้อที่วัดไม่ได้/ความเชื่อถือต่ำ (รวมผิดแต่ความเชื่อถือต่ำ) หรือวัดได้ไม่ครบ
+      (มองไม่เห็นเท้า → ข้อ 3 วัดได้แค่เอียงข้าง ข้อ 10 วัดได้แค่ความเร็ว) หรือไม่มีข้อให้ตัดสินเลย (ข้อ 2 อกเป็นค่าประมาณเสมอ ไม่นับ)
+    - passed = ทุกข้อที่เลือกวัดได้จริงและไม่ผิด"""
+    judged = [r for r in results if r["id"] != 2]
+    unm = [r["id"] for r in judged
+           if r["ok"] is None or r["confidence"] == "low" or (not fwd_known and r["id"] in (3, 10))]
+    if penalty_ids:
+        return "failed", unm
+    return ("unmeasured" if (unm or not judged) else "passed"), unm
+
+
 def normalize_check_ids(ids) -> list | None:
     """รับ list ของเลขข้อ (1-10) คืนรายการที่เรียงและไม่ซ้ำ หรือ None ถ้าไม่ถูกต้อง/ว่าง (ไม่รับสตริง/dict/ค่าที่ไม่ใช่จำนวนเต็ม)"""
     if not isinstance(ids, (list, tuple)):
