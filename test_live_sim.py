@@ -17,7 +17,9 @@ _DEFAULT = Path("testclips/mendeley/subject_003_squat_good_front.mp4")
 CLIP = sys.argv[1] if len(sys.argv) > 1 else str(_DEFAULT)
 if not Path(CLIP).exists():
     sys.exit(f"ไม่พบคลิป {CLIP} — รัน fetch_dataset.py ก่อน หรือระบุคลิปเอง: test_live_sim.py <คลิป>")
-BASE = ["--source", CLIP, "--auto-baseline", "--headless", "--quiet", "--no-clips"]
+# --no-turns: ตัดกติกาเทิร์นออก (เดิมนับรอบได้เท่าไรขึ้นกับช่วงหยุด 8 วิของเทิร์น ซึ่งเลื่อนตามคุณภาพรอบ PERFECT/GOOD/BAD
+# ทำให้จำนวนรอบเปลี่ยนทั้งที่การนับไม่ผิด) — เทสต์นี้ตรวจความทนของกล้องสด ไม่ใช่กติกาเทิร์น
+BASE = ["--source", CLIP, "--auto-baseline", "--headless", "--quiet", "--no-clips", "--no-turns"]
 
 
 def run(extra):
@@ -36,7 +38,7 @@ def main():
         ("fps ลดเหลือ 12", ["--sim-fps", "12"], dict(min_reps=ref - 1, outage=False)),   # คลิปนี้จบพอดีตอนรอบสุดท้ายเพิ่งเสร็จ → fps ต่ำอาจไม่ทันเห็นจบรอบ ยอมให้ขาด 1
         ("fps ลดเหลือ 10", ["--sim-fps", "10"], dict(min_reps=ref - 1, outage=False)),
         ("สุ่มทิ้งเฟรม 20% + เวลาเฟรมสั่น", ["--sim-drop", "0.2", "--sim-jitter", "0.02"], dict(min_reps=ref - 1, outage=False)),
-        ("กล้องหลุด 1 วินาทีระหว่างรอบ (2.5–3.5 วิ)", ["--sim-outage", "2.5:0.4"], dict(min_reps=ref, outage=True)),
+        ("กล้องหลุด 0.4 วิกลางรอบ (2.5–2.9 วิ) ต้องทิ้งรอบที่ถูกตัด ไม่ทิ้งรอบอื่น", ["--sim-outage", "2.5:0.4"], dict(min_reps=ref - 1, outage=True)),   # รอบที่ถูกตัดกลางคันไม่นับ (ตามออกแบบ) เสียได้ 1
         ("กล้องหลุดกลางรอบ (1.7–3.2 วิ) ต้องไม่นับรอบที่ขาด", ["--sim-outage", "1.7:1.5"], dict(min_reps=ref - 2, outage=True)),
         ("หลุดสองครั้ง + fps 15", ["--sim-fps", "15", "--sim-outage", "0.6:0.5,4.2:0.6"], dict(min_reps=ref - 2, outage=True)),
     ]

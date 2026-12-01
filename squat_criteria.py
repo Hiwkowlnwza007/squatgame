@@ -27,6 +27,13 @@ CALIB_MIN_FRAMES = 8     # และต้องมีอย่างน้อ�
 CALIB_STILL_M = 0.03     # ช่วงขยับสะโพกสูงสุดระหว่างเก็บค่าฐาน (เมตร)
 STANCE_RATIO_MIN = 0.6   # ระยะข้อเท้า / ระยะไหล่ ต่ำสุดที่ยอมรับ (ท่าเตรียมสควอช)
 STANCE_RATIO_MAX = 1.6   # สูงสุด ถ้าเกินถือว่ากางขากว้างเกินไป
+CALIB_KNEE_MIN_DEG = 130.0  # มุมเข่า "มัธยฐาน" ต่ำสุดตอน Calibrate กันเก็บค่าฐานจากท่าย่อครึ่ง (ย่อครึ่ง ~100-110°)
+                            # เดิม 150° ทีละเฟรม → ทดลองกับคลิปท่าถูก 47% ของเฟรมที่ "ยืน" มีมุมเข่า <150° (โมเดล lite คลาดมุมเข่า) จึงค้าง
+                            # ตอนนี้ใช้มัธยฐานทั้งหน้าต่าง + ค่า 130° — ค่าประมาณ ต้องวัดกับคนจริงที่ 2-3 ม.
+CALIB_KNEE_WAIT_S = 10.0    # รอ Calibrate เกินเท่านี้ → เลิกใช้ด่านมุมเข่า (กันเกมค้างตลอดไป เหมือน CALIB_FEET_WAIT_S)
+MAX_REP_S = 12.0            # รอบเดียว (ย่อ→ลุก) นานเกินนี้ถือว่าไม่ใช่สควอช (นั่งพัก/คุกเข่า) ไม่นับ — ค่าประมาณ (สควอชปกติ 1-3 วิ)
+CALIB_RELAX_AFTER_S = 5.0  # รอ Calibrate เกินเท่านี้ → ผ่อนเกณฑ์ "นิ่ง" ทีละขั้น (เกณฑ์ 3 ซม. อาจเข้มเกินสำหรับคนจริง/กล้องสั่น) กันค้างไม่มีวันจบ
+CALIB_RELAX_MAX = 3.0      # ผ่อนได้สูงสุดกี่เท่าของ CALIB_STILL_M (3 เท่า = 9 ซม.) ค่าประมาณ ต้องวัดความนิ่งกับคนจริงที่ 2-3 ม.
 CALIB_FEET_WAIT_S = 6.0  # ไม่เห็นเท้า (ส้น/ปลายเท้า) นานเท่านี้ ยอม Calibrate ต่อแบบไม่มีแกน fwd (ข้อ 1, 6, ลำตัวโน้มจะวัดไม่ได้)
                          # ค่าตั้งต้น — กันเกมค้างถ้าตั้งกล้องแล้วเห็นเท้าไม่ได้จริงๆ
 
@@ -55,7 +62,7 @@ TH = {
     # 5 เข่าด้านหน้า: อัตราเข่า/ข้อเท้า (lat) ที่ลดลงจากท่ายืน และเข่าหุบเข้าด้านเดียว (เมตร)
     "knee_ratio_drop": 0.15,
     "knee_in_m": 0.05,
-    "knee_min_bad_s": 0.10,   # ผิดต่อเนื่องรวมกี่วินาทีถึงนับ (≈3 เฟรมที่ 30 fps) ไม่ผูกกับ fps
+    "knee_min_bad_s": 0.10,   # ผิด "ติดกัน" กี่วินาทีถึงนับ (ใช้กับข้อ 1,3,4,5,6,7; ≈3 เฟรมที่ 30 fps, อย่างน้อย 2 เฟรม) ไม่ผูกกับ fps
     # 6 หน้าแข้ง: มุมหน้าแข้งจากแนวดิ่ง (องศา) มากสุดที่ยอมรับ
     "shin_deg": 50.0,
     # 7 เท้า: ส้นเท้ายกขึ้นเทียบท่ายืน (เมตร)
@@ -142,11 +149,28 @@ TIPS_TH = {
     4: "ถ่ายน้ำหนักให้เท่ากันสองข้าง สะโพกอย่าเอียงหรือเลื่อนไปข้างใดข้างหนึ่ง",
     5: "ดันเข่าออกให้ตามแนวปลายเท้า อย่าให้เข่าหุบเข้าหากัน",
     6: "ส่งสะโพกไปด้านหลังมากขึ้น หน้าแข้งอย่าเอียงไปข้างหน้าเกินไป",
-    7: "กดส้นเท้าติดพื้นตลอด และวางเท้าให้อยู่กับที่",
+    7: "กดส้นเท้าติดพื้นตลอดการย่อ",
     8: "ย่อลงช้าๆ ควบคุมจังหวะ อย่าทิ้งตัวลง",
-    9: "ย่อให้ลึกขึ้นจนสะโพกเสมอเข่า",
-    10: "ดันตัวขึ้นอย่างควบคุม ให้สะโพกกับไหล่ขึ้นพร้อมกัน อย่าเอาสะโพกขึ้นก่อน",
+    9: "ย่อให้ลึกขึ้นอีกนิด ให้ต้นขาใกล้ขนานพื้น",
+    10: "ดันตัวขึ้นช้าๆ อย่างควบคุม อย่าเด้งตัวขึ้น",
 }
+# คำแนะนำเฉพาะปัญหา (เลือกตามข้อความใน issues) — ข้อที่ผิดได้หลายแบบต้องบอกวิธีแก้ให้ตรงกับที่ผิดจริง
+# (เดิมใช้ tip เดียวต่อข้อ เช่น ข้อ 10 ผิดเพราะ "ลุกเร็ว" แต่ tip พูดเรื่อง "สะโพกขึ้นก่อนไหล่")
+TIPS_BY_ISSUE = {
+    3: (("โน้ม", "ตั้งลำตัวให้ตรงขึ้น อย่าโน้มตัวไปข้างหน้ามากเกินไป"),
+        ("เอียง", "ถ่ายน้ำหนักสองข้างให้เท่ากัน อย่าเอียงลำตัวไปด้านข้าง")),
+    4: (("ไม่เท่ากัน", "ถ่ายน้ำหนักให้เท่ากัน อย่าให้สะโพกข้างใดข้างหนึ่งตกลง"),
+        ("เลื่อน", "ย่อลงตรงๆ อย่าเลื่อนสะโพกไปด้านข้าง")),
+    10: (("เร็ว", "ดันตัวขึ้นช้าๆ อย่างควบคุม อย่าเด้งตัวขึ้น"),
+         ("สะโพกขึ้นก่อน", "ดันตัวขึ้นให้สะโพกกับไหล่ขึ้นพร้อมกัน อย่าเอาสะโพกขึ้นก่อน")),
+}
+
+
+def tip_for(r: dict) -> str:
+    """วิธีแก้ที่ตรงกับปัญหาที่ตรวจเจอจริง (ถ้าผิดหลายแบบในข้อเดียว ต่อกันด้วย ' / ')"""
+    issues = " ".join(r.get("issues") or [])
+    hits = [tip for key, tip in TIPS_BY_ISSUE.get(r["id"], ()) if key in issues]
+    return " / ".join(hits) if hits else TIPS_TH[r["id"]]
 
 NAMES_TH = {
     1: "ศีรษะ", 2: "อก", 3: "ลำตัว", 4: "สะโพก", 5: "เข่าด้านหน้า",
@@ -263,8 +287,10 @@ def features(P: np.ndarray, vis: np.ndarray) -> dict:
     trunk_ang = _deg(trunk[:, 2], trunk[:, 1])
     ear_v = (P[:, L_EAR] + P[:, R_EAR]) / 2 - sh_mid
     nose_v = P[:, NOSE] - sh_mid
-    out["head_ear"] = masked(_deg(ear_v[:, 2], ear_v[:, 1]) - trunk_ang, (L_EAR, R_EAR, L_SH, R_SH, L_HIP, R_HIP))
-    out["head_nose"] = masked(_deg(nose_v[:, 2], nose_v[:, 1]) - trunk_ang, (NOSE, L_SH, R_SH, L_HIP, R_HIP))
+    # ผลต่างของมุมต้องห่อให้อยู่ใน ±180° (เดิมจุดที่โมเดลเดาเพี้ยนให้ค่าอย่าง 318° ซึ่งเป็นไปไม่ได้ และกระทบค่า value/คลิป)
+    wrap = lambda a: (a + 180.0) % 360.0 - 180.0
+    out["head_ear"] = masked(wrap(_deg(ear_v[:, 2], ear_v[:, 1]) - trunk_ang), (L_EAR, R_EAR, L_SH, R_SH, L_HIP, R_HIP))
+    out["head_nose"] = masked(wrap(_deg(nose_v[:, 2], nose_v[:, 1]) - trunk_ang), (NOSE, L_SH, R_SH, L_HIP, R_HIP))
 
     out["heel_L"] = masked(P[:, L_HEEL, 1] - P[:, L_TOE, 1], (L_HEEL, L_TOE))
     out["heel_R"] = masked(P[:, R_HEEL, 1] - P[:, R_TOE, 1], (R_HEEL, R_TOE))
@@ -306,6 +332,13 @@ def to_player(raw: RawFrame, base: Baseline) -> FrameData:
     return fd
 
 
+def _knee_angle(W, hip, knee, ank) -> float:
+    """มุมเข่า (องศา) จาก world landmarks: 180 = เหยียดตรง"""
+    a, b = W[hip] - W[knee], W[ank] - W[knee]
+    c = float(np.dot(a, b) / max(np.linalg.norm(a) * np.linalg.norm(b), 1e-9))
+    return float(np.degrees(np.arccos(np.clip(c, -1.0, 1.0))))
+
+
 class Calibrator:
     """เก็บค่าฐาน: ยืนนิ่งในท่าเตรียมสควอช (ระยะเท้าปกติ) ต่อเนื่อง CALIB_FRAMES เฟรม
     ท่ากางแขนใช้เป็น "สัญญาณเริ่ม" ได้ (ดู body_control.py) แต่เท้าต้องอยู่ท่าเตรียมสควอช"""
@@ -316,11 +349,13 @@ class Calibrator:
         self.message = "ยืนนิ่งในท่าเตรียมสควอช"
         self.baseline: Baseline | None = None
         self._nofeet_since: float | None = None
+        self._t0: float | None = None          # เวลาที่เริ่มรอ Calibrate (ไว้ผ่อนเกณฑ์นิ่งเมื่อรอนาน)
 
     def reset(self):
         self.samples.clear()
         self.baseline = None
         self._nofeet_since = None
+        self._t0 = None
 
     @property
     def progress(self) -> float:
@@ -344,6 +379,8 @@ class Calibrator:
             self.samples.clear()
             self.message = "เท้าชิดเกินไป ยืนกางเท้าประมาณช่วงไหล่"
             return None
+        if self._t0 is None:
+            self._t0 = raw.t
         # ต้องเห็นเท้า ไม่งั้นแกน fwd หาไม่ได้ → ข้อ 1, 6, ลำตัวโน้ม ถูกปิดทั้งเซสชันโดยผู้เล่นไม่รู้
         feet_ok = bool(np.all(raw.vis[[L_HEEL, R_HEEL, L_TOE, R_TOE]] >= VIS_MIN))
         if feet_ok:
@@ -363,9 +400,19 @@ class Calibrator:
             self.samples.pop(0)                       # เก็บแค่หน้าต่างล่าสุด
         if len(self.samples) < CALIB_MIN_FRAMES or self.samples[-1].t - self.samples[0].t < CALIB_S * 0.95:
             return None
+        # ต้องยืนเหยียดเข่า ไม่งั้นนิ่งในท่าย่อครึ่งก็ถูกเก็บเป็นค่าฐาน (นับรอบและทุกเกณฑ์จะผิดทั้งเซสชัน)
+        # ตัดสินจากมัธยฐานทั้งหน้าต่าง (ไม่ล้างเพราะเฟรมเดียว) และเลิกด่านนี้เมื่อรอนานเกิน CALIB_KNEE_WAIT_S
+        if raw.t - self._t0 < CALIB_KNEE_WAIT_S:
+            knee = float(np.median([min(_knee_angle(s.W, L_HIP, L_KNEE, L_ANK), _knee_angle(s.W, R_HIP, R_KNEE, R_ANK))
+                                    for s in self.samples]))
+            if knee < CALIB_KNEE_MIN_DEG:
+                self.samples.pop(0)
+                self.message = "ยืนตรงก่อน เหยียดเข่าให้สุด"
+                return None
         # world landmarks อิงสะโพกเป็นจุดกำเนิดทุกเฟรม → ดูความนิ่งจากตำแหน่งข้อเท้า (เทียบสะโพก)
         ank_pos = np.array([(s.W[L_ANK] + s.W[R_ANK]) / 2 for s in self.samples])
-        if np.ptp(ank_pos, axis=0).max() > CALIB_STILL_M:
+        relax = min(CALIB_RELAX_MAX, 1.0 + max(0.0, raw.t - self._t0 - CALIB_RELAX_AFTER_S) / CALIB_RELAX_AFTER_S)
+        if np.ptp(ank_pos, axis=0).max() > CALIB_STILL_M * relax:
             self.samples.pop(0)           # ยังขยับอยู่ → เลื่อนหน้าต่างต่อ
             self.message = "ยืนนิ่งกว่านี้อีกนิด"
             return None
@@ -464,6 +511,12 @@ class RepTracker:
             self._rep.append(fd)
             if fd.rel > UP_LEVEL:
                 return self._finish(t)
+            if t - self._rep[0].t > MAX_REP_S:
+                # ย่อค้างนานเกิน (นั่งพัก/คุกเข่า/ผูกเชือก): ไม่ปล่อย rep_start เปิดค้างตลอดไป และไม่นับตอนลุกขึ้นเป็นสควอช
+                self.last_reject = "too_long"
+                self.phase, self._rep, self._pre = "READY", [], [fd]
+                self._down_since, self._down_n, self._invalid, self._skip_rep = None, 0, 0, False
+                self._last_end_t = t
             return None
         if not valid:
             self._down_since, self._down_n = None, 0
@@ -578,11 +631,11 @@ def check_01_head(rep, base, mode):
     valid = down & np.isfinite(d)
     if not valid.any():
         return _unknown(1)
-    bad = valid & (d > TH["head_down_deg"])
+    bad = _sustained(t, valid & (d > TH["head_down_deg"]))
     conf = _conf(mode, "fwd")
     if bad.any():
-        return _res(1, False, conf, ["ก้มหน้ามากเกินไป"], _span(t, bad), float(np.nanmax(d[valid])))
-    return _res(1, True, conf, value=float(np.nanmax(d[valid])))
+        return _res(1, False, conf, ["ก้มหน้ามากเกินไป"], _span(t, bad), _val(t, d, valid))
+    return _res(1, True, conf, value=_val(t, d, valid))
 
 
 def check_02_chest(rep, base, mode):
@@ -608,13 +661,13 @@ def check_03_torso(rep, base, mode):
     if not lv.any() and not sv.any():
         return _unknown(3)
     issues, spans, confs = [], [], []
-    bad_l = lv & (lean > TH["torso_lean_deg"])
-    bad_s = sv & (side > TH["torso_side_deg"])
+    bad_l = _sustained(t, lv & (lean > TH["torso_lean_deg"]))
+    bad_s = _sustained(t, sv & (side > TH["torso_side_deg"]))
     if bad_l.any():
         issues.append("โน้มลำตัวไปข้างหน้ามากเกินไป"); spans.append(_span(t, bad_l)); confs.append(_conf(mode, "fwd"))
     if bad_s.any():
         issues.append("ลำตัวเอียงไปด้านข้าง"); spans.append(_span(t, bad_s)); confs.append(_conf(mode, "lat"))
-    val = float(np.nanmax(lean[lv])) if lv.any() else None
+    val = _val(t, lean, lv) if lv.any() else None
     if issues:
         span = [min(s[0] for s in spans), max(s[1] for s in spans)]
         conf = max(confs, key=lambda c: CONF_RANK[c])
@@ -632,8 +685,8 @@ def check_04_hips(rep, base, mode):
     if not tv.any() and not sv.any():
         return _unknown(4)
     issues, spans = [], []
-    bad_t = tv & (tilt > TH["hip_tilt_m"])
-    bad_s = sv & (shift > TH["hip_shift_m"])
+    bad_t = _sustained(t, tv & (tilt > TH["hip_tilt_m"]))
+    bad_s = _sustained(t, sv & (shift > TH["hip_shift_m"]))
     if bad_t.any():
         issues.append("สะโพกสองข้างสูงไม่เท่ากัน"); spans.append(_span(t, bad_t))
     if bad_s.any():
@@ -645,12 +698,52 @@ def check_04_hips(rep, base, mode):
     return _res(4, True, conf, value=val)
 
 
-def _dur(t, mask) -> float:
-    """เวลารวม (วินาที) ของเฟรมที่ mask เป็นจริง — ไม่ขึ้นกับ fps"""
-    if not mask.any():
-        return 0.0
+def _min_run_n(t) -> int:
+    """จำนวนเฟรมติดกันขั้นต่ำที่นับว่าไม่ใช่สัญญาณรบกวน (≥2 เฟรม และ ≥ knee_min_bad_s ไม่ผูก fps)"""
     dt = float(np.median(np.diff(t))) if len(t) > 1 else 1 / 30
-    return float(mask.sum() * dt)
+    return max(2, int(np.ceil(TH["knee_min_bad_s"] * 0.95 / max(dt, 1e-6))))
+
+
+def _sustained_max(t, x, mask):
+    """ค่าสูงสุดที่ "ยังคงอยู่ต่อเนื่อง" ≥ _min_run_n เฟรม = ค่าที่เกมใช้ตัดสินจริง (เทียบ x > เกณฑ์ ผ่าน _sustained)
+    ต่างจากค่าสูงสุดรายเฟรมที่ยอด noise เฟรมเดียวก็ทำให้สูง — ใช้ใน aux_metrics เพื่อให้ค่าจูนตรงกับที่เกมตัดสิน"""
+    n = _min_run_n(t)
+    v = np.where(mask & np.isfinite(x), x, -np.inf)
+    if len(v) < n:
+        return None
+    w = np.lib.stride_tricks.sliding_window_view(v, n).min(axis=1).max()
+    return float(w) if np.isfinite(w) else None
+
+
+def _val(t, x, mask):
+    """ค่า value ของข้อ = ค่าที่ต่อเนื่องพอ (ตรงกับที่ตัดสิน) ถ้าไม่มีช่วงยาวพอใช้ค่าสูงสุดรายเฟรมแทน
+    (เดิม value เป็นยอดเฟรมเดียว → ข้อที่ ok=True ยังโชว์ค่าเกินเกณฑ์ และคลิปแสดงตัวเลขเกินจริง)"""
+    v = _sustained_max(t, x, mask)
+    if v is not None:
+        return v
+    m = mask & np.isfinite(x)
+    return float(np.nanmax(x[m])) if m.any() else None
+
+
+def _sustained(t, mask):
+    """กรองสัญญาณรบกวนเฟรมเดียว: ผิดต้อง "ติดกัน" ≥ knee_min_bad_s และอย่างน้อย 2 เฟรม ไม่งั้นถือว่าไม่ผิด; คืน mask เฉพาะช่วงที่ผ่าน
+    (MediaPipe lite มีจุดกระโดดเป็นเฟรมๆ ที่หัว/เท้า — เดิมเฟรมเดียวก็โดนหักดาเมจ และ span_s ยาว 0 วินาที)"""
+    out = np.zeros_like(mask)
+    if not mask.any():
+        return out
+    min_n = _min_run_n(t)
+    n, i = len(mask), 0
+    while i < n:
+        if mask[i]:
+            j = i
+            while j < n and mask[j]:
+                j += 1
+            if j - i >= min_n:                       # เฉพาะช่วงที่ "ติดกัน" ยาวพอ (เดิมเป็นผลรวมเวลา เฟรมโดดห่างกันก็นับ)
+                out[i:j] = True
+            i = j
+        else:
+            i += 1
+    return out
 
 
 def check_05_knees_front(rep, base, mode):
@@ -667,12 +760,13 @@ def check_05_knees_front(rep, base, mode):
     flagged = bad_ratio | bad_L | bad_R
     conf = _conf(mode, "lat")
     val = float(np.nanmax(ratio_drop[rv]))
-    need = TH["knee_min_bad_s"]
-    if _dur(t, flagged) >= need:
+    flagged = _sustained(t, flagged)                # ใช้ตัวกรองเดียวกับข้ออื่น (ผิดต้องติดกันยาวพอ)
+    if flagged.any():
+        sL, sR = _sustained(t, bad_L).any(), _sustained(t, bad_R).any()
         issues = ["เข่าหุบเข้าด้านใน"]
-        if _dur(t, bad_L) >= need and _dur(t, bad_R) < need:
+        if sL and not sR:
             issues = ["เข่าซ้ายหุบเข้าด้านใน"]
-        elif _dur(t, bad_R) >= need and _dur(t, bad_L) < need:
+        elif sR and not sL:
             issues = ["เข่าขวาหุบเข้าด้านใน"]
         return _res(5, False, conf, issues, _span(t, flagged), val)
     return _res(5, True, conf, value=val)
@@ -687,12 +781,11 @@ def check_06_shins(rep, base, mode):
     valid = down & np.isfinite(shin)
     if not valid.any():
         return _unknown(6)
-    bad = valid & (shin > TH["shin_deg"])
+    bad = _sustained(t, valid & (shin > TH["shin_deg"]))
     conf = _conf(mode, "fwd", "up")
     if bad.any():
-        return _res(6, False, conf, ["หน้าแข้งเอียงไปข้างหน้ามากเกินไป"], _span(t, bad),
-                    float(np.nanmax(shin[valid])))
-    return _res(6, True, conf, value=float(np.nanmax(shin[valid])))
+        return _res(6, False, conf, ["หน้าแข้งเอียงไปข้างหน้ามากเกินไป"], _span(t, bad), _val(t, shin, valid))
+    return _res(6, True, conf, value=_val(t, shin, valid))
 
 
 def _feet_near_edge(rep: Rep, down) -> bool:
@@ -710,11 +803,11 @@ def check_07_feet(rep, base, mode):
     lv, rv = (down & np.isfinite(hl)), (down & np.isfinite(hr))
     if not (lv.any() or rv.any()):
         return _unknown(7)
-    bad_h = (lv & (hl > TH["heel_lift_m"])) | (rv & (hr > TH["heel_lift_m"]))
+    bad_h = _sustained(t, (lv & (hl > TH["heel_lift_m"])) | (rv & (hr > TH["heel_lift_m"])))
     conf = _conf(mode, "up")
     if _feet_near_edge(rep, down):                  # เท้าหลุด/ชิดขอบภาพ → จุดส้น/ปลายเท้าเป็นแค่การเดาของโมเดล
         conf = "low"
-    val = float(max(np.nanmax(x[m]) for x, m in ((hl, lv), (hr, rv)) if m.any()))
+    val = max(_val(t, x, m) for x, m in ((hl, lv), (hr, rv)) if m.any())
     if bad_h.any():
         return _res(7, False, conf, ["ส้นเท้ายกขึ้นจากพื้น"], _span(t, bad_h), val)
     return _res(7, True, conf, value=val)
@@ -727,7 +820,7 @@ def check_08_descent(rep, base, mode):
         return _unknown(8)
     dur = float(t[ib] - t[0])
     conf = _conf(mode, "up")
-    if dur < TH["descent_min_s"]:
+    if dur < TH["descent_min_s"] - 1e-6:       # -1e-6 กันทศนิยมของ float ทำให้เวลาเท่าเกณฑ์พอดีถูกนับว่าผิด
         return _res(8, False, conf, ["ลงเร็วเกินไป ควบคุมจังหวะ"], [float(t[0]), float(t[ib])], dur)
     return _res(8, True, conf, value=dur)
 
@@ -754,7 +847,7 @@ def check_10_ascent(rep, base, mode):
         return _unknown(10)
     dur = float(t[-1] - t[ib])
     issues, spans, confs = [], [], []
-    if dur < TH["ascent_min_s"]:
+    if dur < TH["ascent_min_s"] - 1e-6:
         issues.append("ลุกขึ้นเร็วเกินไป ควบคุมจังหวะ")
         spans.append([float(t[ib]), float(t[-1])]); confs.append(_conf(mode, "up"))
     if base.fwd_known:
@@ -830,8 +923,8 @@ def aux_metrics(rep: Rep, base: Baseline) -> dict:
     P, vis, t, rel, F, down = _prep(rep)
 
     def mx(x, mask=down):
-        m = mask & np.isfinite(x)
-        return float(np.nanmax(x[m])) if m.any() else None
+        """ค่าสูงสุดที่ต่อเนื่องพอ (ตรงกับตัวกรอง _sustained ที่เกมใช้ตัดสิน)"""
+        return _sustained_max(t, x, mask)
 
     def mn(x, mask=down):
         m = mask & np.isfinite(x)
@@ -865,28 +958,54 @@ def aux_metrics(rep: Rep, base: Baseline) -> dict:
     return a
 
 
+def _fmt_pair(v, limit, scale=1.0):
+    """แสดงค่าที่วัดได้กับเกณฑ์ ถ้าปัดแล้วเท่ากัน (เช่น 50° vs 50°) ให้ทศนิยม 1 ตำแหน่ง ไม่งั้นผู้เล่นเห็น "50° (ควรไม่เกิน 50°)" """
+    a, b = v * scale, limit * scale
+    return (f"{a:.1f}", f"{b:.1f}") if f"{a:.0f}" == f"{b:.0f}" else (f"{a:.0f}", f"{b:.0f}")
+
+
+def _fmt_time(v, limit):
+    """วินาที 2 ตำแหน่ง แต่ถ้าปัดแล้วเท่ากับเกณฑ์ใช้ 3 ตำแหน่ง (กัน "0.40 (ควรอย่างน้อย 0.40)")"""
+    a, b = f"{v:.2f}", f"{limit:.2f}"
+    return (f"{v:.3f}", f"{limit:.3f}") if a == b else (a, b)
+
+
 def detail_text(r: dict) -> str | None:
     """ตัวเลขสั้นๆ ให้ผู้เล่นเห็นว่าผิดไปเท่าไร (แสดงในคลิป)"""
     v, i, cid = r.get("value"), " ".join(r.get("issues") or []), r["id"]
     if v is None:
         return None
     if cid == 1:
-        return f"ก้มหน้าเพิ่ม {v:.0f}° (ควรไม่เกิน {TH['head_down_deg']:.0f}°)"
+        a, b = _fmt_pair(v, TH["head_down_deg"])
+        return f"ก้มหน้าเพิ่ม {a}° (ควรไม่เกิน {b}°)"
     if cid == 3 and "โน้ม" in i:
-        return f"โน้มลำตัวเพิ่ม {v:.0f}° (ควรไม่เกิน {TH['torso_lean_deg']:.0f}°)"
+        a, b = _fmt_pair(v, TH["torso_lean_deg"])
+        return f"โน้มลำตัวเพิ่ม {a}° (ควรไม่เกิน {b}°)"
     if cid == 4 and "ไม่เท่ากัน" in i:
         return f"สะโพกสองข้างสูงต่างกัน {v * 100:.0f} ซม."
     if cid == 6:
-        return f"หน้าแข้งเอียง {v:.0f}° (ควรไม่เกิน {TH['shin_deg']:.0f}°)"
+        a, b = _fmt_pair(v, TH["shin_deg"])
+        return f"หน้าแข้งเอียง {a}° (ควรไม่เกิน {b}°)"
     if cid == 7:
         return f"ส้นเท้ายก {v * 100:.0f} ซม."
     if cid == 8:
-        return f"ลงใช้ {v:.1f} วินาที (ควรอย่างน้อย {TH['descent_min_s']:.1f})"
+        return "ลงใช้ %s วินาที (ควรอย่างน้อย %s)" % _fmt_time(v, TH["descent_min_s"])
     if cid == 9:
-        return f"สะโพกยังสูงกว่าเข่า {v * 100:.0f} ซม. (ควรไม่เกิน {TH['depth_hip_above_knee_m'] * 100:.0f})"
+        a, b = _fmt_pair(v, TH["depth_hip_above_knee_m"], 100)
+        return f"สะโพกยังสูงกว่าเข่า {a} ซม. (ควรไม่เกิน {b})"
     if cid == 10 and "เร็ว" in i:
-        return f"ขึ้นใช้ {v:.1f} วินาที (ควรอย่างน้อย {TH['ascent_min_s']:.1f})"
+        return "ขึ้นใช้ %s วินาที (ควรอย่างน้อย %s)" % _fmt_time(v, TH["ascent_min_s"])
     return None
+
+
+def _safe_aux(rep, base):
+    """aux ไว้จูนเกณฑ์เท่านั้น — พังต้องไม่ทำให้ event rep หาย"""
+    if base is None:
+        return None
+    try:
+        return aux_metrics(rep, base)
+    except Exception:                                 # noqa: BLE001
+        return None
 
 
 def rep_payload(rep_id: int, rep: Rep, results: list, clip_path: str | None = None, base: Baseline | None = None) -> dict:
@@ -910,13 +1029,13 @@ def rep_payload(rep_id: int, rep: Rep, results: list, clip_path: str | None = No
                 "check_id": r["id"], "name": r["name"],
                 "start_s": s0, "end_s": s1, "peak_s": peak,
                 "what_wrong": "; ".join(r["issues"]), "detail": detail_text(r),
-                "how_to_fix": TIPS_TH[r["id"]],
+                "how_to_fix": tip_for(r),
             })
     return _py({
         "rep_id": rep_id, "correct": not pen, "quality": quality, "damage": damage,
         "t_start_s": t0, "t_end_s": t1, "clip": clip_path,
         "penalty_ids": [r["id"] for r in pen],
-        "annotations": annotations, "checks": results, "aux": aux_metrics(rep, base) if base is not None else None,
+        "annotations": annotations, "checks": results, "aux": _safe_aux(rep, base),
     })
 
 

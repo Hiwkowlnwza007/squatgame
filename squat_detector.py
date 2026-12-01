@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import socket
 import sys
 import threading
@@ -42,6 +43,8 @@ REJECT_TH = {   # ข้อความบอกผู้เล่นเมื�
     "started_mid_rep": "ไม่เห็นท่ายืนก่อนย่อ ยืนตรงก่อนแล้วค่อยย่อใหม่",
     "missing_data": "มองไม่เห็นตัวช่วงย่อ รอบนี้ไม่นับ ยืนให้เห็นทั้งตัว",
     "gap": "ภาพขาดช่วงระหว่างย่อ รอบนี้ไม่นับ",
+    "too_long": "ย่อค้างนานเกินไป รอบนี้ไม่นับ ยืนขึ้นแล้วเริ่มใหม่",
+    "interrupted": "รอบนี้ถูกขัดจังหวะ (พัก/มองไม่เห็นตัว/กล้องหลุด) ไม่นับ",
 }
 FONT_PATHS = cr.FONT_PATHS
 
@@ -58,8 +61,19 @@ class Emitter:
             self.addr, self.sock = (host, int(port)), socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.log: deque = deque(maxlen=1000)     # เก็บล่าสุดไว้ให้ทดสอบ (จำกัดขนาด กันหน่วยความจำโต)
 
+    @staticmethod
+    def _clean(o):
+        """NaN/Infinity ไม่ใช่ JSON มาตรฐาน (parser เข้มงวดของ Unity อ่านไม่ผ่าน) → แทนด้วย null"""
+        if isinstance(o, float):
+            return o if np.isfinite(o) else None
+        if isinstance(o, dict):
+            return {k: Emitter._clean(v) for k, v in o.items()}
+        if isinstance(o, (list, tuple)):
+            return [Emitter._clean(v) for v in o]
+        return o
+
     def emit(self, ev: dict, stdout: bool = True):
-        line = json.dumps(ev, ensure_ascii=False)
+        line = json.dumps(self._clean(ev), ensure_ascii=False, allow_nan=False)
         with self.lock:
             # ส่ง UDP ก่อน แล้วค่อยพิมพ์: เดิมพิมพ์ก่อน ถ้า stdout ถูกส่งต่อ (Unity เปิด Python / > log.txt) บนเครื่องภาษาไทย
             # ตัว "°" พิมพ์ไม่ได้ → exception → UDP ไม่ถูกส่ง และ rep นั้นหายจากเกม
@@ -160,24 +174,64 @@ class App:
         self.quit = False
         self.clip_index: list[dict] = []
         self.index_lock = threading.Lock()
+        self.calib_msg = ""
+        self.calib_msg_t = -1e9
         if self.recorder is not None:
-            # เริ่มเซสชันใหม่ = ล้าง index.json (เดิมค้างจากรอบก่อน → ถ้ารอบนี้ไม่มีข้อผิด เกมจะเปิดคลิปของผู้เล่นคนก่อน)
+            # เริ่มเซสชันใหม่ = ล้างคลิปและ index.json ที่ค้างจากเซสชันก่อน
+            # (ไม่งั้นเกมอาจเปิดคลิปของผู้เล่นคนก่อน และไฟล์ที่มีภาพหน้าผู้เล่นสะสมอยู่ในเครื่องไม่มีกำหนด)
+            self._clear_old_clips()
             self._write_index_file()
 
+    def _clear_old_clips(self):
+        """ลบเฉพาะไฟล์ที่โปรแกรมนี้สร้าง (rep*.mp4 ในโฟลเดอร์คลิป) ไม่ลบอย่างอื่น"""
+        d = Path(self.args.clips_dir)
+        if not d.is_dir():
+            return
+        for f in list(d.glob("rep*.mp4")) + list(d.glob("rep*.mp4.part")):
+            try:
+                f.unlink()
+            except OSError as exc:                       # เช่น Unity เปิดไฟล์ค้างอยู่ — ข้ามได้ ไม่ให้เกมล้ม
+                print(f"[clips] ลบไฟล์เก่าไม่ได้ {f.name}: {exc}", file=sys.stderr, flush=True)
+
     def _write_index_file(self):
+        """เขียน index.json แบบ atomic (เขียนไฟล์ชั่วคราวแล้วสลับชื่อ) เกมจะไม่เจอไฟล์ที่เขียนไม่เสร็จ
+        ถ้าสลับไม่ได้ (เช่น Unity เปิดไฟล์ค้าง) จะไม่ throw — ลองใหม่ตอนคลิปถัดไป"""
         d = Path(self.args.clips_dir)
         d.mkdir(parents=True, exist_ok=True)
-        (d / "index.json").write_text(json.dumps(self.clip_index, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp = d / "index.json.tmp"
+        exc = None
+        for _ in range(6):                          # ลองซ้ำ: Windows สลับชื่อไม่ได้ชั่วคราวถ้าเกม (Unity) กำลังเปิดอ่านไฟล์อยู่
+            try:
+                tmp.write_text(json.dumps(self.clip_index, ensure_ascii=False, indent=1), encoding="utf-8")
+                os.replace(tmp, d / "index.json")
+                return True
+            except OSError as e:
+                exc = e
+                time.sleep(0.05)
+        print(f"[clips] เขียน index.json ไม่สำเร็จ: {exc}", file=sys.stderr, flush=True)
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        return False
 
     def _write_index(self, rep_id, path, dur, annotations):
         """clips/index.json = รายการคลิปทั้งเซสชัน ให้เกมอ่านตอนจบเกม (กันพลาด UDP/เกมเปิดทีหลัง)"""
         if not path:
-            return
+            return True
         with self.index_lock:
             self.clip_index = [c for c in self.clip_index if c["rep_id"] != rep_id]
             self.clip_index.append({"rep_id": rep_id, "path": path, "duration_s": dur, "annotations": annotations})
             self.clip_index.sort(key=lambda c: c["rep_id"])
-            self._write_index_file()
+            return self._write_index_file()
+
+    def _interrupt(self, t, why=""):
+        """ผู้เล่นย่อไปแล้ว (rep_start ส่งไปแล้ว) แต่รอบถูกตัดกลางคัน (พัก/มองไม่เห็น/กล้องหลุด)
+        → ส่ง rep_rejected เพื่อให้เกมที่รอผลหลัง rep_start ไม่ค้าง (เดิมเงียบ ไม่มี event ปิดท้าย)"""
+        if self.state == "PLAY" and self.tracker.phase == "DOWN":
+            self.out.emit({"type": "rep_rejected", "reason": "interrupted", "t": round(t, 3),
+                           "message": REJECT_TH["interrupted"], "cause": why})
+        self.tracker.reset()
 
     def on_camera_lost(self):
         """กล้องหลุด/ไม่มีภาพ: เล่นต่อไม่ได้ → หยุดเกม (ไม่หักเลือด) รอภาพกลับมา"""
@@ -186,14 +240,14 @@ class App:
         self.camera_lost = True
         self.camera_outages += 1
         self.out.emit({"type": "camera_lost", "t": round(self.last_t, 3), "note": "หยุดเกม ไม่หักเลือด"})
-        self.tracker.reset()
+        self._interrupt(self.last_t, "camera_lost")
         if self.state == "PLAY":
             self.set_state("LOST", self.last_t)
 
     def on_camera_back(self, t):
         self.camera_lost = False
         self.lost_since = None
-        self.fast_resume = True          # หลุดเพราะกล้อง (ไม่ใช่ตรวจจับตัวไม่ได้): เห็นตัวเมื่อไรเล่นต่อทันที ไม่ต้องรอ
+        self.fast_resume = self.state == "LOST"          # (ค้างเมื่อกล้องหลุดตอน PAUSED ไม่ได้ ไม่งั้น LOST ครั้งถัดไปข้ามการรอ) หลุดเพราะกล้อง (ไม่ใช่ตรวจจับตัวไม่ได้): เห็นตัวเมื่อไรเล่นต่อทันที ไม่ต้องรอ
         self.tracker.reset()
         self.out.emit({"type": "camera_ok", "t": round(t, 3)})
 
@@ -207,10 +261,31 @@ class App:
         self.set_state("PREP", t)
 
     def begin_play(self, t):
+        self.fast_resume = False                       # ไม่ให้ค้างข้ามไปรอบ LOST ครั้งถัดไป
         self.tracker.reset()
         self.live_filter.reset()
         self.last_rep = None
         self.set_state("PLAY", t)
+
+    def _emit_calib_status(self, t):
+        """บอกเกมว่า Calibrate ติดอะไรอยู่ (เปลี่ยนข้อความ หรือทุก 1 วิ) — ไม่งั้นฝั่งเกมเห็นแค่ state=CALIBRATE ไม่รู้ว่าต้องให้ผู้เล่นทำอะไร"""
+        msg = self.calib.message
+        # ข้อความเปลี่ยนแล้วส่ง แต่ไม่ถี่กว่า 0.5 วิ (กันข้อความในเกมกะพริบเมื่อสลับไปมาเร็ว) และส่งซ้ำทุก 1 วิ
+        if (msg != self.calib_msg and t - self.calib_msg_t >= 0.5) or t - self.calib_msg_t >= 1.0:
+            self.calib_msg, self.calib_msg_t = msg, t
+            self.out.emit({"type": "calib_status", "message": msg, "progress": round(self.calib.progress, 2),
+                           "t": round(t, 3)})
+
+    def recalibrate(self, t):
+        """Calibrate ใหม่ ถ้าอยู่ตอนจบเทิร์น (TURN_END) ต้องขึ้นเทิร์นใหม่ด้วย ไม่งั้นกลับไป PLAY ด้วยเทิร์นเดิมที่ครบแล้ว
+        รอบถัดไปจะจบเทิร์นเดิมซ้ำและบวกดาเมจซ้ำ"""
+        self.fast_resume = False
+        self._interrupt(t, "recalibrate")             # ย่อค้างอยู่ → ปิด rep_start ด้วย rep_rejected ไม่ให้เกมรอเก้อ
+        if self.state == "TURN_END":
+            self.turns.new_turn()
+        self.calib.reset()
+        self.set_state("PREP", t)
+        self.state_t = t                              # สั่งซ้ำตอนอยู่ PREP ก็เริ่มนับเวลาเตรียมตัวใหม่
 
     # ----- คำสั่งจากเกม (Unity → Python ทาง UDP --cmd-port) -----
     def command(self, cmd: str, t: float):
@@ -219,6 +294,7 @@ class App:
         if cmd == "start" and st == "MENU":
             self.start_game(t)
         elif cmd == "pause" and st in ("PLAY", "LOST"):
+            self._interrupt(t, "pause")
             self.set_state("PAUSED", t)
         elif cmd == "resume" and st == "PAUSED":
             self.begin_play(t)
@@ -226,8 +302,7 @@ class App:
             self.turns.new_turn()
             self.begin_play(t)
         elif cmd == "recalibrate" and st != "MENU":
-            self.calib.reset()
-            self.set_state("PREP", t)
+            self.recalibrate(t)
         elif cmd == "quit":
             self.quit = True
         else:
@@ -260,6 +335,7 @@ class App:
                 self.set_state("CALIBRATE", t)
         elif st == "CALIBRATE":
             base = self.calib.add(raw if valid else None)
+            self._emit_calib_status(t)
             if base is not None:
                 self.base = base
                 self.out.emit({"type": "calibrated", "fwd_known": base.fwd_known, "mode": self.mode,
@@ -292,6 +368,7 @@ class App:
 
     def _play(self, raw, valid, gesture, t, t_grab):
         if gesture == "pause":
+            self._interrupt(t, "pause")
             self.set_state("PAUSED", t)
             return
         self.ring.add(t, self._frame_for_ring, None if raw is None else raw.lm, None if raw is None else raw.vis)
@@ -302,11 +379,15 @@ class App:
         rep = self.tracker.update(fd, t)
         if phase_before == "READY" and self.tracker.phase == "DOWN":      # เริ่มย่อ → บอกเกมทันที
             self.out.emit({"type": "rep_start", "t": round(t, 3)})
+        rejected_now = bool(self.tracker.last_reject)
         if self.tracker.last_reject:                                       # รอบที่ไม่นับ → บอกเหตุผล (เดิมเงียบ)
             self.out.emit({"type": "rep_rejected", "reason": self.tracker.last_reject, "t": round(t, 3),
                            "message": REJECT_TH.get(self.tracker.last_reject, "")})
             self.tracker.last_reject = None
         if self.tracker.tracking_lost:
+            if phase_before == "DOWN" and not rejected_now:                 # หายไปกลางรอบ → ปิดรอบที่เปิดไว้ด้วย rep_start
+                self.out.emit({"type": "rep_rejected", "reason": "interrupted", "t": round(t, 3),
+                               "message": REJECT_TH["interrupted"], "cause": "tracking_lost"})
             self.lost_since = None
             self.out.emit({"type": "tracking_lost", "t": round(t, 3), "note": "หยุดเกม ไม่หักเลือด"})
             self.set_state("LOST", t)
@@ -323,17 +404,22 @@ class App:
             ann = payload["annotations"]
 
             def done(p, dur, rid=rid, ann=ann):
-                self.out.emit({"type": "clip_ready", "rep_id": rid, "path": p, "duration_s": dur})
-                self._write_index(rid, p, dur, ann)
+                # เขียน index.json "ก่อน" ส่ง event เสมอ: เกมที่เห็น clip_ready (หรือ pending_clips=0) แล้วอ่าน index ทันที ต้องเจอคลิปนี้
+                # (เดิมส่ง event ก่อน → ทดลอง 11/11 ครั้ง index ยังไม่มีคลิปที่เพิ่งประกาศ)
+                index_ok = self._write_index(rid, p, dur, ann)
+                # pending_clips = คลิปที่ยังสร้างไม่เสร็จ (ไม่นับอันนี้) → เป็น 0 แปลว่าครบแล้ว
+                self.out.emit({"type": "clip_ready", "rep_id": rid, "path": p, "duration_s": dur,
+                               "pending_clips": max(self.recorder.pending() - 1, 0),
+                               "index_ok": bool(index_ok)})     # false = เขียน index.json ไม่ได้ (ไฟล์ถูกเปิดค้าง) ให้ใช้ path ใน event นี้แทน
             path = self.recorder.save_async(rid, payload["annotations"], self.fps, on_done=done)
         payload["clip"] = path
         payload["clip_status"] = "pending" if path else "none"
-        lat = (time.monotonic() - t_grab) * 1000
+        lat = (time.perf_counter() - t_grab) * 1000
         payload["latency_ms"] = round(lat, 1)
         self.rep_latency_ms.append(lat)
         self.last_rep = payload
         self.out.emit(payload)
-        ev = self.turns.on_rep(payload)
+        ev = None if self.args.no_turns else self.turns.on_rep(payload)    # --no-turns: เกมนับเทิร์นเอง
         if ev:
             self.turn_end_ev = ev
             self.out.emit(ev)
@@ -366,7 +452,10 @@ class App:
             cv2.rectangle(disp, (16, 64), (316, 78), (255, 255, 255), 1)
         elif st == "PLAY":
             tm = self.turns
-            T(disp, f"เทิร์น {tm.turn}   นับได้ {tm.counted}/{tm.reps}   ลอง {tm.attempts}/{tm.max_attempts}", (16, 8), 28)
+            if self.args.no_turns:                         # เกมนับเทิร์นเอง — ไม่โชว์นับเทิร์นของ Python
+                T(disp, f"ทำแล้ว {self.tracker.rep_count} ครั้ง", (16, 8), 28)
+            else:
+                T(disp, f"เทิร์น {tm.turn}   นับได้ {tm.counted}/{tm.reps}   ลอง {tm.attempts}/{tm.max_attempts}", (16, 8), 28)
             if self.last_rep:
                 lr = self.last_rep
                 col = {"PERFECT": (0, 255, 0), "GOOD": (0, 255, 255), "BAD": (0, 0, 255)}[lr["quality"]]
@@ -447,7 +536,12 @@ def open_cmd_socket(port: int):
     if not port:
         return None
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    s.bind(("127.0.0.1", port))
+    try:
+        s.bind(("127.0.0.1", port))
+    except OSError as exc:                      # พอร์ตถูกใช้อยู่ → เล่นต่อได้โดยไม่มีคำสั่งจากเกม ไม่ล้มตอนเริ่ม
+        print(f"[cmd] เปิดพอร์ตคำสั่ง {port} ไม่ได้: {exc} — ทำงานต่อโดยไม่รับคำสั่งจากเกม", file=sys.stderr, flush=True)
+        s.close()
+        return None
     s.setblocking(False)
     return s
 
@@ -498,6 +592,8 @@ def build_parser():
                     help="video = ภาพจริง+โครงกระดูก (เห็นหน้าผู้เล่น) / skeleton = โครงกระดูกบนพื้นเรียบ ไม่เก็บภาพกล้องเลย")
     ap.add_argument("--cmd-port", type=int, default=0,
                     help="พอร์ต UDP รับคำสั่งจากเกม (start/pause/resume/next_turn/recalibrate/quit) 0 = ปิด")
+    ap.add_argument("--no-turns", action="store_true",
+                    help="เกมคุมเทิร์น/ดาเมจเอง: Python แค่จับแต่ละรอบแล้วส่ง rep (ไม่มี turn_end/TURN_END ไม่ข้ามเทิร์นเอง) — แนะนำสำหรับ Unity")
     ap.add_argument("--turn-end-s", type=float, default=TURN_END_S,
                     help="จบเทิร์นแล้วเริ่มเทิร์นใหม่เองหลังกี่วินาที (0 = รอเกมส่ง next_turn หรือผู้เล่นกด)")
     ap.add_argument("--quiet", action="store_true", help="ไม่พิมพ์ event ทาง stdout")
@@ -591,7 +687,7 @@ def main(argv=None, source=None):
                     if errors_in_row > 300:
                         raise
                     continue
-                ms_proc = (time.monotonic() - t_grab) * 1000
+                ms_proc = (time.perf_counter() - t_grab) * 1000
                 app.proc_ms.append(ms_proc)
                 app.recent_ms.append(ms_proc)
                 if not args.headless:
@@ -600,20 +696,25 @@ def main(argv=None, source=None):
                     if key == ord("q"):
                         break
                     if key == ord("c") and app.state not in ("MENU",):
-                        app.calib.reset(); app.set_state("PREP", t)
+                        app.recalibrate(t)
                     if key == ord("s") and app.state == "MENU":
                         app.start_game(t)
                     if key == ord(" ") and app.state in ("PLAY", "PAUSED"):
+                        if app.state == "PLAY":
+                            app._interrupt(t, "pause")
                         app.set_state("PAUSED" if app.state == "PLAY" else "PLAY", t)
                         if app.state == "PLAY":
                             app.tracker.reset()
     finally:
+        app._interrupt(app.last_t, "quit")             # ปิดโปรแกรมกลางรอบ → ปิด rep_start ที่เปิดค้างด้วย rep_rejected
         if cmd_sock is not None:
             cmd_sock.close()
         src.close()
         cv2.destroyAllWindows()
         if app.recorder:
-            app.recorder.wait()
+            app.recorder.wait(min(600.0, 12.0 * max(1, app.recorder.pending())))   # รอคลิปที่ค้างให้ครบ (วัดได้ 3-8 วิ/คลิป) แต่ไม่ค้างเกิน 10 นาที
+            with app.index_lock:                      # เขียน index.json ซ้ำตอนปิด (ถ้าเขียนครั้งก่อนล้มเพราะไฟล์ถูกเปิดค้าง)
+                app._write_index_file()
     pm = app.proc_ms
     summary = {"type": "summary", "frames": len(pm),
                "frame_ms": {"mean": round(float(np.mean(pm)), 1) if len(pm) else None, "p50": round(pct(pm, 50), 1),

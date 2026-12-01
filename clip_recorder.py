@@ -9,7 +9,9 @@
 """
 from __future__ import annotations
 
+import os
 import queue
+import sys
 import unicodedata
 import subprocess
 import threading
@@ -27,6 +29,7 @@ RING_SHORT_SIDE = 480    # ด้านสั้นของภาพที่�
 JPEG_QUALITY = 75
 CLIP_PAD_S = 0.7         # เผื่อก่อน/หลังช่วงที่ผิด
 CLIP_MIN_S = 2.0         # คลิปสั้นสุด
+CLIP_MAX_REAL_S = 4.0    # ช่วงจริงที่ตัดมาสูงสุดต่อคลิป (สโลว์ 0.4× + หยุดภาพ → คลิปยาวไม่เกิน ~13 วิ) เดิมไม่จำกัด เจอ 18.5 วิ
 HILITE_PAD_S = 0.15      # ขยายช่วงไฮไลต์เล็กน้อยให้เห็นชัด
 OUT_FPS = 30             # เฟรมเรตของไฟล์คลิป
 SLOW = 0.4               # ความเร็วเล่น (0.4 = ช้าลง 2.5 เท่า) — ค่าตั้งต้น ปรับตามที่คนอ่านทัน
@@ -129,6 +132,19 @@ def draw_skeleton(img, lm, vis, red_ids=()):
         if ok(a) and ok(b):
             col = RED if (a in red and b in red) else GREEN
             cv2.line(img, px(a), px(b), col, 4 if col == RED else 2, cv2.LINE_AA)
+    # หัวและคอ: ข้อ 1 (ก้มหน้า) วัดจากหู/จมูกเทียบลำตัว — ถ้าไม่วาดหัว คลิปแบบ skeleton จะเห็นข้อ 1 เป็นวงแดงลอยๆ
+    if ok(11) and ok(12) and ok(7) and ok(8):
+        sh = ((lm[11][0] + lm[12][0]) / 2, (lm[11][1] + lm[12][1]) / 2)
+        ear = ((lm[7][0] + lm[8][0]) / 2, (lm[7][1] + lm[8][1]) / 2)
+        hp = lambda p: (int(p[0] * w), int(p[1] * h))
+        head_red = bool(red & {0, 7, 8})
+        col = RED if head_red else GREEN
+        cv2.line(img, hp(sh), hp(ear), col, 4 if head_red else 2, cv2.LINE_AA)               # คอ
+        r_head = max(8, int(0.5 * np.hypot((lm[11][0] - lm[12][0]) * w, (lm[11][1] - lm[12][1]) * h) * 0.55))
+        cv2.circle(img, hp(ear), r_head, col, 3 if head_red else 2, cv2.LINE_AA)               # หัว
+        if ok(0):
+            cv2.line(img, hp(ear), hp((lm[0][0], lm[0][1])), col, 2, cv2.LINE_AA)             # ทิศที่หน้าชี้ (จมูก)
+            cv2.circle(img, hp((lm[0][0], lm[0][1])), 4, (0, 180, 255), -1, cv2.LINE_AA)
     for i in BODY_POINTS:
         if ok(i):
             cv2.circle(img, px(i), 9 if i in red else 4, RED if i in red else (0, 180, 255), -1, cv2.LINE_AA)
@@ -215,9 +231,17 @@ def iter_clip_frames(entries, annotations, rep_id, size=None):
     if not entries:
         return
     times = np.array([e[0] for e in entries])
-    imgs = [_decode(e[1], size) for e in entries]
     lms, viss = [e[2] for e in entries], [e[3] for e in entries]
-    h, w = imgs[0].shape[:2]
+    jpgs = [e[1] for e in entries]
+    cache: dict = {}                                  # ถอดรหัส JPEG เฉพาะเฟรมที่ใช้ แล้วเก็บแค่ไม่กี่เฟรมล่าสุด (เดิมถอดทุกเฟรมลงหน่วยความจำ ~260 MB/คลิป)
+
+    def img_at(i):
+        if i not in cache:
+            if len(cache) >= 6:
+                cache.pop(next(iter(cache)))
+            cache[i] = _decode(jpgs[i], size)
+        return cache[i]
+    h, w = img_at(0).shape[:2]
     cap_size = int(min(30, max(18, w / 20)))
     f_cap, f_lab = _font(cap_size), _font(max(16, cap_size - 2))
     f_title = _font(cap_size + 2)
@@ -229,7 +253,7 @@ def iter_clip_frames(entries, annotations, rep_id, size=None):
         i0 = max(i1 - 1, 0)
         i1 = min(i1, len(times) - 1)
         k = float(np.clip((ts - times[i0]) / max(times[i1] - times[i0], 1e-6), 0, 1)) if i1 != i0 else 0.0
-        img = imgs[i0].copy() if k < 0.02 else cv2.addWeighted(imgs[i0], 1 - k, imgs[i1], k, 0)
+        img = img_at(i0).copy() if k < 0.02 else cv2.addWeighted(img_at(i0), 1 - k, img_at(i1), k, 0)
         lm = _lerp_lm(lms[i0], lms[i1], k)
         vis = viss[i0] if viss[i0] is not None else viss[i1]
         return img, lm, vis
@@ -332,23 +356,37 @@ def write_mp4(path: str, frames, fps: float, size) -> int:
     ใช้ ffmpeg ของ imageio-ffmpeg"""
     w, h = size
     n = 0
+    p = None
+    done = False                                       # สลับ .part เป็นไฟล์จริงสำเร็จหรือยัง
+    part = path + ".part"                              # เขียนไฟล์ชั่วคราวก่อน แล้วค่อยสลับชื่อเมื่อครบ → rep*.mp4 ที่เห็นต้องสมบูรณ์เสมอ
     try:
         import imageio_ffmpeg
         cmd = [imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "rawvideo",
                "-pix_fmt", "bgr24", "-s", f"{w}x{h}", "-r", f"{fps:.3f}", "-i", "-", "-an",
                "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
-               "-movflags", "+faststart", path]
+               "-movflags", "+faststart", "-f", "mp4", part]
         p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         for f in frames:
             p.stdin.write(f.tobytes())
             n += 1
         p.stdin.close()
         err = p.stderr.read()
-        if p.wait(timeout=60) == 0 and Path(path).exists():
+        if p.wait(timeout=60) == 0 and Path(part).exists():
+            os.replace(part, path)
+            done = True
             return n
-        print(f"[clip] ffmpeg error: {err[:200]!r}", flush=True)
+        print(f"[clip] ffmpeg error: {err[:200]!r}", file=sys.stderr, flush=True)   # stderr: stdout ของโปรแกรมต้องเป็น JSON ล้วน
     except Exception as exc:                          # noqa: BLE001
-        print(f"[clip] เขียนคลิปไม่ได้: {exc}", flush=True)
+        print(f"[clip] เขียนคลิปไม่ได้: {exc}", file=sys.stderr, flush=True)
+    finally:
+        if p is not None and p.poll() is None:        # ตัวสร้างเฟรมพังกลางทาง → อย่าทิ้ง ffmpeg ค้างอยู่
+            p.kill()
+            p.wait()
+        if not done:                                   # ล้มเหลวทุกกรณี (แม้ชื่อไฟล์เดิมมีอยู่แล้ว) ต้องไม่ทิ้ง .part
+            try:
+                Path(part).unlink()
+            except OSError:
+                pass
     return 0
 
 
@@ -368,6 +406,12 @@ class ClipRecorder:
         """ช่วงเวลาของคลิป: จากต้นข้อผิดแรก-PAD ถึงท้ายข้อผิดสุดท้าย+PAD (ยาวไม่ต่ำกว่า CLIP_MIN_S)"""
         t0 = min(a["start_s"] for a in annotations) - CLIP_PAD_S
         t1 = max(a["end_s"] for a in annotations) + CLIP_PAD_S
+        if t1 - t0 > CLIP_MAX_REAL_S:
+            # ผิดยาวเกิน: เก็บเฉพาะรอบจุดหยุดภาพ (จุดผิดชัดสุดของ MAX_FREEZES ข้อแรกตามเวลา) ที่คลิปจะหยุดให้อ่านอยู่แล้ว
+            peaks = sorted(a.get("peak_s", (a["start_s"] + a["end_s"]) / 2) for a in annotations)[:MAX_FREEZES]
+            t0, t1 = min(peaks) - CLIP_PAD_S, max(peaks) + CLIP_PAD_S
+            if t1 - t0 > CLIP_MAX_REAL_S:
+                t0, t1 = peaks[0] - CLIP_MAX_REAL_S / 2, peaks[0] + CLIP_MAX_REAL_S / 2
         if t1 - t0 < CLIP_MIN_S:
             mid = (t0 + t1) / 2
             t0, t1 = mid - CLIP_MIN_S / 2, mid + CLIP_MIN_S / 2
@@ -393,11 +437,23 @@ class ClipRecorder:
                     h, w = _decode(entries[0][1], size).shape[:2]
                     n = write_mp4(path, iter_clip_frames(entries, annotations, rep_id, (w, h)), OUT_FPS, (w, h))
             except Exception as exc:                    # noqa: BLE001
-                print(f"[clip] error rep {rep_id}: {exc}", flush=True)
-            finally:
+                print(f"[clip] error rep {rep_id}: {exc}", file=sys.stderr, flush=True)
+            try:
                 if on_done:
                     on_done(path if n else None, round(n / OUT_FPS, 2) if n else None)
-                self._q.task_done()
+            except Exception as exc:                    # noqa: BLE001  — on_done พัง (เช่น เขียน index.json ไม่ได้) ต้องไม่ฆ่าเธรด
+                print(f"[clip] on_done error rep {rep_id}: {exc}", file=sys.stderr, flush=True)
+            finally:
+                self._q.task_done()                      # เรียกเสมอ ไม่งั้น wait() ค้างตอนปิดโปรแกรม
 
-    def wait(self):
-        self._q.join()
+    def pending(self) -> int:
+        """จำนวนคลิปที่ยังค้างคิว/กำลังสร้าง"""
+        return self._q.unfinished_tasks
+
+    def wait(self, timeout: float = 120.0):
+        """รอคลิปที่ค้างคิวให้เสร็จ แต่ไม่เกิน timeout วินาที (กันโปรแกรมปิดไม่ลง) คืน True ถ้าเสร็จหมด"""
+        import time
+        end = time.monotonic() + timeout
+        while self._q.unfinished_tasks and time.monotonic() < end:
+            time.sleep(0.05)
+        return not self._q.unfinished_tasks

@@ -1,10 +1,10 @@
 {
  "front": {
   "head_down_deg": {
-   "suggest": 46.0267,
+   "suggest": 33.452,
    "good_flag_pct": 10.3,
-   "bad_flag_pct": 18.8,
-   "auc": 0.55
+   "bad_flag_pct": 14.5,
+   "auc": 0.54
   },
   "chest_collapse_ratio": {
    "suggest": 0.6579,
@@ -13,51 +13,51 @@
    "auc": 0.45
   },
   "torso_lean_deg": {
-   "suggest": 62.4641,
+   "suggest": 49.1117,
+   "good_flag_pct": 10.3,
+   "bad_flag_pct": 17.9,
+   "auc": 0.51
+  },
+  "torso_side_deg": {
+   "suggest": 10.1448,
+   "good_flag_pct": 10.3,
+   "bad_flag_pct": 14.5,
+   "auc": 0.51
+  },
+  "hip_tilt_m": {
+   "suggest": 0.0246,
+   "good_flag_pct": 10.3,
+   "bad_flag_pct": 6.0,
+   "auc": 0.4
+  },
+  "hip_shift_m": {
+   "suggest": 0.0567,
+   "good_flag_pct": 10.3,
+   "bad_flag_pct": 16.2,
+   "auc": 0.51
+  },
+  "knee_ratio_drop": {
+   "suggest": -0.1363,
+   "good_flag_pct": 10.3,
+   "bad_flag_pct": 16.2,
+   "auc": 0.49
+  },
+  "knee_in_m": {
+   "suggest": -0.0061,
+   "good_flag_pct": 10.3,
+   "bad_flag_pct": 17.1,
+   "auc": 0.55
+  },
+  "shin_deg": {
+   "suggest": 37.1949,
    "good_flag_pct": 10.3,
    "bad_flag_pct": 17.9,
    "auc": 0.53
   },
-  "torso_side_deg": {
-   "suggest": 13.3892,
-   "good_flag_pct": 10.3,
-   "bad_flag_pct": 20.5,
-   "auc": 0.56
-  },
-  "hip_tilt_m": {
-   "suggest": 0.0277,
-   "good_flag_pct": 10.3,
-   "bad_flag_pct": 9.4,
-   "auc": 0.42
-  },
-  "hip_shift_m": {
-   "suggest": 0.0946,
-   "good_flag_pct": 10.3,
-   "bad_flag_pct": 12.8,
-   "auc": 0.53
-  },
-  "knee_ratio_drop": {
-   "suggest": 0.0199,
-   "good_flag_pct": 10.3,
-   "bad_flag_pct": 12.8,
-   "auc": 0.47
-  },
-  "knee_in_m": {
-   "suggest": 0.0359,
-   "good_flag_pct": 10.3,
-   "bad_flag_pct": 11.1,
-   "auc": 0.56
-  },
-  "shin_deg": {
-   "suggest": 39.9056,
-   "good_flag_pct": 10.3,
-   "bad_flag_pct": 18.8,
-   "auc": 0.53
-  },
   "heel_lift_m": {
-   "suggest": 0.0488,
+   "suggest": 0.0396,
    "good_flag_pct": 10.3,
-   "bad_flag_pct": 12.0,
+   "bad_flag_pct": 10.3,
    "auc": 0.48
   },
   "descent_min_s": {
@@ -87,10 +87,10 @@
  },
  "diagonal": {
   "head_down_deg": {
-   "suggest": 34.3403,
+   "suggest": 23.3641,
    "good_flag_pct": 10.6,
-   "bad_flag_pct": 17.4,
-   "auc": 0.5
+   "bad_flag_pct": 20.7,
+   "auc": 0.51
   },
   "chest_collapse_ratio": {
    "suggest": 0.747,
@@ -99,52 +99,52 @@
    "auc": 0.48
   },
   "torso_lean_deg": {
-   "suggest": 45.4595,
+   "suggest": 39.6004,
    "good_flag_pct": 10.6,
-   "bad_flag_pct": 11.6,
+   "bad_flag_pct": 14.0,
    "auc": 0.51
   },
   "torso_side_deg": {
-   "suggest": 38.3015,
-   "good_flag_pct": 10.6,
-   "bad_flag_pct": 7.4,
-   "auc": 0.44
-  },
-  "hip_tilt_m": {
-   "suggest": 0.0558,
-   "good_flag_pct": 10.6,
-   "bad_flag_pct": 11.6,
-   "auc": 0.48
-  },
-  "hip_shift_m": {
-   "suggest": 0.1404,
-   "good_flag_pct": 10.6,
-   "bad_flag_pct": 16.5,
-   "auc": 0.61
-  },
-  "knee_ratio_drop": {
-   "suggest": 0.1454,
+   "suggest": 30.289,
    "good_flag_pct": 10.6,
    "bad_flag_pct": 5.0,
-   "auc": 0.42
+   "auc": 0.43
+  },
+  "hip_tilt_m": {
+   "suggest": 0.0403,
+   "good_flag_pct": 10.6,
+   "bad_flag_pct": 14.9,
+   "auc": 0.47
+  },
+  "hip_shift_m": {
+   "suggest": 0.0965,
+   "good_flag_pct": 10.6,
+   "bad_flag_pct": 20.7,
+   "auc": 0.62
+  },
+  "knee_ratio_drop": {
+   "suggest": 0.0358,
+   "good_flag_pct": 10.6,
+   "bad_flag_pct": 2.5,
+   "auc": 0.37
   },
   "knee_in_m": {
-   "suggest": 0.1276,
+   "suggest": 0.1028,
    "good_flag_pct": 10.6,
-   "bad_flag_pct": 8.3,
-   "auc": 0.58
+   "bad_flag_pct": 7.4,
+   "auc": 0.59
   },
   "shin_deg": {
-   "suggest": 43.1322,
+   "suggest": 40.1371,
    "good_flag_pct": 10.6,
-   "bad_flag_pct": 15.7,
+   "bad_flag_pct": 16.5,
    "auc": 0.65
   },
   "heel_lift_m": {
-   "suggest": 0.0757,
+   "suggest": 0.069,
    "good_flag_pct": 10.6,
-   "bad_flag_pct": 13.2,
-   "auc": 0.56
+   "bad_flag_pct": 14.0,
+   "auc": 0.55
   },
   "descent_min_s": {
    "suggest": 0.4,

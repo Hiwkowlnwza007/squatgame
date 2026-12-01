@@ -53,7 +53,7 @@ class TurnManager:
         cid = sorted(self.error_ids.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
         issue = self.error_text[cid].most_common(1)[0][0] if self.error_text.get(cid) else ""
         return {"check_id": cid, "name": sc.NAMES_TH[cid], "count": self.error_ids[cid],
-                "what_wrong": issue, "how_to_fix": sc.TIPS_TH[cid]}
+                "what_wrong": issue, "how_to_fix": sc.tip_for({"id": cid, "issues": [issue]})}
 
     def summary(self) -> dict:
         return {"type": "turn_end", "turn": self.turn, "attempts": self.attempts, "counted": self.counted,

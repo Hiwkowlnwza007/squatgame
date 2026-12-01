@@ -9,19 +9,23 @@ Branch: `mediapipe` · ตัวตรวจท่า "ส่ง event ให้
 4. **(ไม่บังคับ) เกมสั่ง Python ได้แล้ว**: รันด้วย `--cmd-port 5006 --turn-end-s 0` แล้วส่ง UDP `pause` / `resume` / `next_turn` / `start` / `recalibrate` / `quit` ไปที่ `127.0.0.1:5006` → เกมคุมจังหวะเทิร์นเองได้ (เดิม Python ข้ามเทิร์นเองหลัง 8 วิ) ไม่ใส่ = เหมือนเดิม
 5. `--mode front_side` ถูกเอาออก (ใช้ `oblique` หรือ `front`)
 6. แก้บั๊ก: event `rep` หายถ้าเกมเปิด Python แล้วอ่าน stdout (เครื่องภาษาไทย) — ตอนนี้ UDP ส่งก่อนเสมอ
+7. **(แนะนำ) เกมคุมเทิร์น/ดาเมจเอง → รันด้วย `--no-turns`**: Python แค่จับท่าแล้วส่ง `rep` ทุกครั้งที่ผู้เล่นสควอชจบ (ไม่มี `turn_end`/สถานะ TURN_END ไม่ข้ามเทิร์นเอง) เกมจับคู่กับตาบอส บันทึกผลเอง แล้วตอนจบเกมอ่าน `clips/index.json` โชว์คลิป
+8. **event ใหม่ `calib_status`** (ระหว่าง Calibrate: `message` ไทยบอกผู้เล่นว่าต้องทำอะไร + `progress`) และ **`rep_rejected` reason `interrupted`** (ย่อแล้วแต่ถูกพัก/มองไม่เห็นตัว/กล้องหลุดกลางรอบ — ปิดท้าย `rep_start`); โปรแกรม**ลบ `rep*.mp4` เก่า**ตอนเปิด; `summary` ไม่มี NaN แล้ว
+9. คลิปรีวิวสั้นลง (ช่วงจริงไม่เกิน 4 วิ → คลิปราว 4–10 วิ); ถ้ารัน `--clip-style skeleton` จะไม่มีภาพผู้เล่นเลย (วาดโครงกระดูก+หัว/คอบนพื้นเรียบ)
 รายละเอียด: `PROTOCOL.md`
 
 ## เกมต้องทำ 3 อย่าง
 1. **ฟัง UDP พอร์ต 5005** แล้วอ่าน event (รายละเอียดทุกฟิลด์: `PROTOCOL.md`)
 2. **เมื่อได้ `rep`** (ผู้เล่นสควอชจบ 1 ครั้ง ส่งทันที) → ดู `correct` / `damage` ตัดสินตาบอสนั้น
-3. **ตอนจบเกม** อ่าน `clips/index.json` แล้วเล่นคลิป `.mp4` ของรอบที่ผิด (คำอธิบายไทย + สโลว์ ฝังในคลิปแล้ว)
+3. **ตอนจบเกม** อ่าน `clips/index.json` แล้วเล่นคลิป `.mp4` ของรอบที่ผิด (คำอธิบายไทย + สโลว์ ฝังในคลิปแล้ว) — คลิปสร้างทีละอัน (6–10 วิ/คลิป) **ให้รอจน `clip_ready` ครบทุก `rep` ที่ `clip_status="pending"` (หรือ `pending_clips` = 0) ก่อนอ่าน index**
 
 ## event ที่ต้องใช้
 | event | ความหมาย | เกมทำอะไร |
 |---|---|---|
+| `calib_status` | ระหว่าง Calibrate: `message` ไทย (บอกผู้เล่นว่าต้องทำอะไร เช่น "ยืนตรงก่อน เหยียดเข่าให้สุด") + `progress` 0–1 | โชว์ข้อความ |
 | `rep_rejected` | ย่อแล้วแต่รอบนี้ไม่นับ · `reason`, `message` | โชว์ `message` ไม่หักเลือด |
 | `rep` | จบ 1 ครั้ง · `correct` true/false · `quality` PERFECT/GOOD/BAD · `damage` 1.0/0.5/0 · `annotations` (ผิดอะไร) | ตัดสินการโจมตี/ป้องกัน |
-| `clip_ready` | คลิปรอบที่ผิดเขียนเสร็จ (ช้ากว่า `rep` 3–6 วิ) · `path` | เก็บไว้โชว์ตอนจบ |
+| `clip_ready` | คลิปรอบที่ผิดเขียนเสร็จ (ช้ากว่า `rep` ได้หลายวินาทีถึงหลายสิบวินาที ขึ้นกับจำนวนคลิปที่ค้างคิว (คลิปละ ~6–10 วิ)) · `path` | เก็บไว้โชว์ตอนจบ |
 | `turn_end` | จบเทิร์น · `coach_card` = ข้อที่ผิดบ่อยสุด | โชว์ Coach card |
 | `tracking_lost` / `camera_lost` | มองไม่เห็นคน / กล้องหลุด | **หยุดเกม เตือน ไม่หักเลือด** (`camera_ok` = กลับมา) |
 | `state` | MENU / PREP / CALIBRATE / PLAY / PAUSED / LOST / TURN_END | แสดงข้อความตามสถานะ |
@@ -33,7 +37,7 @@ Branch: `mediapipe` · ตัวตรวจท่า "ส่ง event ให้
 {"type":"rep","rep_id":3,"correct":false,"quality":"BAD","damage":0.0,
  "penalty_ids":[8,10],
  "annotations":[{"check_id":8,"name":"จังหวะลง","what_wrong":"ลงเร็วเกินไป ควบคุมจังหวะ","start_s":7.9,"end_s":8.2}],
- "clip":"clips\\rep003_8-10.mp4","clip_status":"pending"}
+ "clip":"D:\\...\\clips\\rep003_8-10.mp4","clip_status":"pending"}   // พาธเต็ม (ใน JSON ตัว \\ ซ้ำสองตัว)
 ```
 
 ## ลองเทสเลย (ไม่ต้องมีกล้อง ไม่ต้องรอเกม)
@@ -45,7 +49,7 @@ py -3.12 -m venv .venv
 .venv\Scripts\python.exe udp_listen.py 5005
 
 # หน้าต่าง 2: เล่นคลิปแทนกล้อง (ใช้คลิป Mixkit ที่มีใน repo ได้เลย)
-.venv\Scripts\python.exe squat_detector.py --source testclips\mixkit_52117.mp4 --auto-baseline --headless --quiet --udp 127.0.0.1:5005
+.venv\Scripts\python.exe squat_detector.py --source testclips\mixkit_52117.mp4 --auto-baseline --headless --quiet --no-turns --udp 127.0.0.1:5005
 ```
 หน้าต่าง 1 จะพิมพ์ `REP #n correct=… ` (คลิป Mixkit เป็นท่าถูก จึง**ไม่มีคลิปผิด** ใช้เช็คว่า event มาถึงเท่านั้น)
 **อยากเห็นรอบผิด + คลิปสโลว์:** `.venv\Scripts\python.exe fetch_dataset.py 3` แล้วใช้ `--source testclips\mendeley\subject_003_squat_bad_front.mp4` → คลิปอยู่ใน `clips\` + `clips\index.json` · รายละเอียดเต็มดู `README.md`

@@ -78,7 +78,7 @@ def main():
     folder = Path(sys.argv[1])
     mode = sys.argv[2] if len(sys.argv) > 2 else "oblique"
     data = collect(folder, mode)
-    print("\n=== สรุปต่อข้อ (ค่า = value ที่ฟังก์ชันเกณฑ์คืนมา) ===")
+    print("\n=== สรุปต่อข้อ (ค่า = aux ต่อเงื่อนไข: ค่าสูงสุดที่ต่อเนื่องพอ ตรงกับที่เกมตัดสินจริง) ===")
     for cid, key, direction, unit in [(c, *k) for c, conds in MAP.items() for k in conds]:
         g, b = data[key]["good"], data[key]["bad"]
         cur = sc.th_for(mode)[key]

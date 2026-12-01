@@ -2,8 +2,8 @@
 
 ทุกแหล่งมี read() -> (status, frame, t, t_grab)
   status: "ok" มีเฟรมใหม่ | "lost" ตอนนี้ไม่มีภาพ (กล้องหลุด/ช่วงขาดหาย) ให้เรียก read() ต่อ | "end" จบ (เฉพาะคลิป)
-  t     : เวลาของเฟรม (วินาที เพิ่มขึ้นเสมอ) — คลิป = frame_idx/fps, กล้อง = time.monotonic() นับจากเปิด
-  t_grab: time.monotonic() ตอนได้ภาพ ใช้วัด latency
+  t     : เวลาของเฟรม (วินาที เพิ่มขึ้นเสมอ) — คลิป = frame_idx/fps, กล้อง = time.perf_counter() นับจากเปิด
+  t_grab: time.perf_counter() ตอนได้ภาพ ใช้วัด latency
 """
 from __future__ import annotations
 
@@ -39,16 +39,16 @@ class FileSource:
 
     def read(self):
         ok, frame = self.cap.read()
+        if not ok and self.loop:
+            self.loop_off += self.idx / self.fps              # วนซ้ำ: ไม่รีเซ็ตเวลา (MediaPipe ต้องการเวลาที่เพิ่มขึ้นเสมอ)
+            self.idx = 0
+            self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+            ok, frame = self.cap.read()                     # อ่านเฟรมแรกต่อทันที (เดิมคืน "lost" → เกมเห็นกล้องหลุดปลอมทุกรอบคลิป)
         if not ok:
-            if self.loop:
-                self.loop_off += self.n / self.fps          # วนซ้ำ: ไม่รีเซ็ตเวลา (MediaPipe ต้องการเวลาที่เพิ่มขึ้นเสมอ)
-                self.idx = 0
-                self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
-                return "lost", None, None, None
             return "end", None, None, None
         t = self.loop_off + self.idx / self.fps
         self.idx += 1
-        return "ok", frame, t, time.monotonic()
+        return "ok", frame, t, time.perf_counter()
 
     def close(self):
         self.cap.release()
@@ -70,7 +70,7 @@ class CameraSource:
         self._stop = False
         self.lost = True
         self.dropped = 0
-        self.t0 = time.monotonic()
+        self.t0 = time.perf_counter()
         self.reconnects = 0
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
@@ -99,7 +99,7 @@ class CameraSource:
                     continue
                 self.reconnects += 1
             ok, frame = cap.read()
-            tg = time.monotonic()
+            tg = time.perf_counter()
             if not ok:
                 cap.release()
                 cap = None
@@ -170,7 +170,7 @@ class SimLiveSource:
                 continue
             t = max(ts + self.rng.uniform(0, self.jitter_s), self.prev_t + 1e-3)
             self.prev_t = t
-            return "ok", frame, t, time.monotonic()
+            return "ok", frame, t, time.perf_counter()
 
     def close(self):
         self.cap.release()

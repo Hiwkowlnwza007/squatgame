@@ -203,6 +203,296 @@ def main():
         rejected = True
     ok &= check("--mode front_side ใช้ไม่ได้แล้ว (ยังไม่มีส่วนรวม 2 กล้อง)", rejected)
 
+    # 12) ผลตรวจรอบ 2 (reviewer) — แต่ละเคสคือบั๊กที่ยืนยันแล้วก่อนแก้
+    # 12.1 คลิปเก่าถูกล้างตอนเริ่มเซสชัน (ไม่เก็บภาพผู้เล่นข้ามเซสชัน) และไม่ลบไฟล์อื่น
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "rep001_1.mp4").write_bytes(b"x"); (Path(tmp) / "keep.txt").write_text("k")
+        app = make_app(tmp)
+        ok &= check("เริ่มเซสชันใหม่ → ลบ rep*.mp4 เก่า แต่ไม่ลบไฟล์อื่น และไม่ทิ้ง index.json.tmp",
+                    not (Path(tmp) / "rep001_1.mp4").exists() and (Path(tmp) / "keep.txt").exists()
+                    and not (Path(tmp) / "index.json.tmp").exists())
+
+        # 12.2 recalibrate ตอน TURN_END ต้องขึ้นเทิร์นใหม่ (เดิมดาเมจเทิร์นเก่านับซ้ำ)
+        app.set_state("TURN_END", 0.0); turn = app.turns.turn
+        app.command("recalibrate", 1.0)
+        ok &= check("recalibrate ตอน TURN_END → เทิร์นใหม่ + กลับไป PREP", app.turns.turn == turn + 1 and app.state == "PREP",
+                    f"turn {turn}->{app.turns.turn} {app.state}")
+        app.set_state("PLAY", 2.0); turn = app.turns.turn
+        app.command("recalibrate", 3.0)
+        ok &= check("recalibrate กลางเทิร์น → เทิร์นเดิม (ไม่เสียรอบที่เล่นไปแล้ว)", app.turns.turn == turn)
+
+    # 12.3 เธรดตัดคลิปต้องไม่ตายเมื่อ on_done พัง และ wait() ต้องไม่ค้าง
+    import clip_recorder as cr
+    with tempfile.TemporaryDirectory() as tmp:
+        ring = cr.FrameRing(store_images=False)
+        rec = cr.ClipRecorder(ring, tmp)
+        calls = []
+
+        def bad_done(path, dur):
+            calls.append("bad"); raise PermissionError("index.json ถูกเปิดค้าง")
+
+        def good_done(path, dur):
+            calls.append("good")
+        rec._q.put((str(Path(tmp) / "a.mp4"), [], [], 1, bad_done, ring.size))
+        rec._q.put((str(Path(tmp) / "b.mp4"), [], [], 2, good_done, ring.size))
+        finished = rec.wait(timeout=10)
+        ok &= check("on_done พัง → เธรดยังอยู่ คลิปถัดไปยังทำงาน wait() ไม่ค้าง",
+                    finished and calls == ["bad", "good"] and rec._worker.is_alive(), f"{calls} finished={finished}")
+
+    # 12.5 Calibrate: ท่าย่อครึ่งต้องไม่ถูกเก็บเป็นค่าฐาน; คนนิ่งไม่ถึง 3 ซม. ต้องมีทางออก
+    def half_squat(t):
+        r = standing_raw(t)
+        r.W[sc.L_KNEE], r.W[sc.R_KNEE] = [.15, .25, -.3], [-.15, .25, -.3]
+        return r
+    c = sc.Calibrator("oblique"); got = None
+    for i in range(30 * 8):
+        got = c.add(half_squat(i / 30)) or got
+    ok &= check("นิ่งในท่าย่อครึ่ง 8 วิ → ไม่ผ่าน Calibrate และบอกให้ยืนตรง", got is None and "ยืนตรง" in c.message, c.message)
+
+    def jittery(t, amp):
+        r = standing_raw(t)
+        d = amp * np.sin(2 * np.pi * 1.5 * t)          # สองข้างขยับไปทางเดียวกัน (Calibrator วัดจากจุดกลางข้อเท้า)
+        r.W[sc.L_ANK][0] += d; r.W[sc.R_ANK][0] += d
+        return r
+    c = sc.Calibrator("oblique"); t_ok = None
+    for i in range(30 * 20):
+        if c.add(jittery(i / 30, 0.03)) is not None:
+            t_ok = i / 30; break
+    ok &= check(f"ขยับข้อเท้า ~6 ซม. (เกิน {sc.CALIB_STILL_M:g} ม.) → ไม่ค้างตลอดไป: ผ่านหลังรอเกิน {sc.CALIB_RELAX_AFTER_S:g} วิ",
+                t_ok is not None and t_ok > sc.CALIB_RELAX_AFTER_S, f"t={t_ok}")
+    c = sc.Calibrator("oblique"); t_ok = None
+    for i in range(30 * 20):
+        if c.add(jittery(i / 30, 0.5)) is not None:
+            t_ok = i / 30; break
+    ok &= check("ขยับข้อเท้ามาก (≥ 0.5 ม.) → ผ่อนเกณฑ์แล้วก็ไม่ผ่าน (มีเพดาน ไม่ยอมทุกอย่าง)", t_ok is None, f"t={t_ok}")
+
+    # 12.6 ย่อแล้ว (rep_start) แต่ถูกขัดจังหวะ → ต้องมี rep_rejected ปิดท้าย ไม่ใช่เงียบ
+    with tempfile.TemporaryDirectory() as tmp:
+        app = make_app(tmp, ["--no-clips"])
+        app.set_state("PLAY", 0.0); app.tracker.phase = "DOWN"
+        app.command("pause", 1.0)
+        ev = [e for e in app.out.log if e["type"] == "rep_rejected"]
+        ok &= check("พักกลางรอบ → rep_rejected reason=interrupted", len(ev) == 1 and ev[0]["reason"] == "interrupted", str(ev))
+        app.set_state("PLAY", 2.0); app.tracker.phase = "READY"
+        app.command("pause", 3.0)
+        ok &= check("พักตอนไม่ได้อยู่กลางรอบ → ไม่ส่ง rep_rejected เกิน",
+                    len([e for e in app.out.log if e["type"] == "rep_rejected"]) == 1)
+
+    # 13) งานต่อจากรีวิวรอบ 2
+    # 13.1 คำแนะนำต้องตรงกับปัญหาที่ผิดจริง (เดิมข้อ 10 "ลุกเร็ว" ได้ tip เรื่องสะโพกขึ้นก่อนไหล่)
+    t_fast = sc.tip_for({"id": 10, "issues": ["ลุกขึ้นเร็วเกินไป ควบคุมจังหวะ"]})
+    t_hip = sc.tip_for({"id": 10, "issues": ["สะโพกขึ้นก่อนไหล่ ลำตัวโน้มไปข้างหน้าตอนลุก"]})
+    t_both = sc.tip_for({"id": 10, "issues": ["ลุกขึ้นเร็วเกินไป ควบคุมจังหวะ", "สะโพกขึ้นก่อนไหล่ ลำตัวโน้มไปข้างหน้าตอนลุก"]})
+    ok &= check("tip ข้อ 10: ผิดเพราะเร็ว ≠ ผิดเพราะสะโพกขึ้นก่อน และผิดทั้งคู่ได้ทั้งสอง",
+                "สะโพก" not in t_fast and "สะโพก" in t_hip and "สะโพก" in t_both and "ช้าๆ" in t_both, f"{t_fast} | {t_hip}")
+    ok &= check("tip ข้อ 4 แยกตามปัญหา (เอียง/เลื่อน)",
+                sc.tip_for({"id": 4, "issues": ["สะโพกเลื่อนไปด้านข้าง"]}) != sc.tip_for({"id": 4, "issues": ["สะโพกสองข้างสูงไม่เท่ากัน"]}))
+    ok &= check("ข้อที่ไม่มีแยกปัญหา → ใช้ tip เดิม", sc.tip_for({"id": 5, "issues": ["เข่าหุบเข้าด้านใน"]}) == sc.TIPS_TH[5])
+    sc.use_profile("oblique")
+    d = sc.detail_text({"id": 6, "value": sc.TH["shin_deg"] + 0.2, "issues": ["x"]})
+    ok &= check("ข้อความตัวเลขไม่ขึ้น '50° (ควรไม่เกิน 50°)' เมื่อปัดแล้วเท่ากัน", d is not None and "." in d, str(d))
+
+    # 13.2 คลิปไม่ยาวเกินกำหนด แม้ช่วงที่ผิดยาวมาก
+    import clip_recorder as cr2
+    ring = cr2.FrameRing(store_images=False)
+    rec = cr2.ClipRecorder(ring, tempfile.gettempdir())
+    anns = [{"check_id": 8, "start_s": 10.0, "end_s": 16.0, "peak_s": 13.0},
+            {"check_id": 9, "start_s": 10.5, "end_s": 15.5, "peak_s": 13.2}]
+    p0, p1 = rec.plan_window(anns)
+    ok &= check(f"ช่วงผิด 6 วิ → คลิปจริงไม่เกิน {cr2.CLIP_MAX_REAL_S:g} วิ และยังครอบจุดหยุดภาพ",
+                (p1 - p0) <= cr2.CLIP_MAX_REAL_S + 1e-6 and p0 < 13.0 < p1 and p0 < 13.2 < p1, f"{p0:.1f}-{p1:.1f}")
+
+    # 13.3 โหมด skeleton ต้องวาดหัว/คอ (ข้อ 1 ศีรษะเป็นหนึ่งใน 10 เกณฑ์)
+    lm = np.zeros((33, 2), np.float32)
+    lm[11], lm[12] = [.40, .40], [.60, .40]
+    lm[7], lm[8], lm[0] = [.47, .22], [.53, .22], [.50, .24]
+    img = np.zeros((400, 400, 3), np.uint8)
+    cr2.draw_skeleton(img, lm, np.ones(33, np.float32), red_ids=())
+    head_px = int((img[int(.22 * 400) - 30:int(.22 * 400) + 30, int(.5 * 400) - 30:int(.5 * 400) + 30] > 0).any(axis=2).sum())
+    img2 = np.zeros((400, 400, 3), np.uint8)
+    cr2.draw_skeleton(img2, lm, np.ones(33, np.float32), red_ids=(0, 7, 8))
+    red_px = int(((img2[..., 2] > 200) & (img2[..., 1] < 100)).sum())
+    ok &= check("skeleton วาดหัว+คอ และเป็นสีแดงเมื่อข้อ 1 ผิด", head_px > 50 and red_px > 50, f"(หัว {head_px} px, แดง {red_px} px)")
+
+    # 13.4 พอร์ตคำสั่งถูกใช้อยู่ → ไม่ล้ม (เล่นต่อโดยไม่รับคำสั่ง)
+    busy = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); busy.bind(("127.0.0.1", 0))
+    try:
+        r = sd.open_cmd_socket(busy.getsockname()[1])
+        ok &= check("--cmd-port ชนพอร์ตที่ถูกใช้ → คืน None ไม่ล้ม", r is None)
+    except OSError as exc:
+        ok &= check("--cmd-port ชนพอร์ตที่ถูกใช้ → คืน None ไม่ล้ม", False, repr(exc))
+    finally:
+        busy.close()
+
+    # 13.5 --no-turns มีในตัวเลือก
+    ok &= check("--no-turns ใช้ได้", sd.build_parser().parse_args(["--no-turns"]).no_turns is True)
+
+    # 14) ผลตรวจรอบ 3 (reviewer) — แต่ละเคสคือบั๊กที่ยืนยันแล้วก่อนแก้
+    # 15) ผลตรวจรอบ 4 (reviewer)
+    # 15.1 aux (ค่าที่ใช้จูน) ต้องเป็นค่าที่ "ต่อเนื่องพอ" ตรงกับที่เกมตัดสิน ไม่ใช่ยอด noise เฟรมเดียว
+    tt = np.arange(30) / 30
+    x = np.zeros(30); x[10] = 50.0                       # สไปก์เฟรมเดียว
+    ok &= check("aux: สไปก์เฟรมเดียวไม่ถูกนับเป็นค่าสูงสุด", (sc._sustained_max(tt, x, np.ones(30, bool)) or 0) < 1.0)
+    x[15:19] = 20.0                                      # ค่าสูงติดกัน 4 เฟรม
+    ok &= check("aux: ค่าที่ต่อเนื่อง 4 เฟรมถูกนับ (=20) และตรงกับ _sustained",
+                abs(sc._sustained_max(tt, x, np.ones(30, bool)) - 20.0) < 1e-9 and sc._sustained(tt, x > 19).any())
+
+    # 15.2 write_mp4 ล้มเหลว → ไม่ทิ้งไฟล์ .part / ไฟล์ครึ่งๆ และไม่มี rep*.mp4 ที่ไม่สมบูรณ์
+    import clip_recorder as cr3
+    with tempfile.TemporaryDirectory() as tmp:
+        target = str(Path(tmp) / "rep001_1.mp4")
+
+        def boom():
+            yield np.zeros((64, 64, 3), np.uint8)
+            raise RuntimeError("ตัวสร้างเฟรมพัง")
+        n = cr3.write_mp4(target, boom(), 30, (64, 64))
+        ok &= check("ตัวสร้างเฟรมพังกลางทาง → คืน 0 ไม่มี .mp4/.part ค้าง",
+                    n == 0 and not list(Path(tmp).glob("*.part")) and not Path(target).exists(), str(list(Path(tmp).iterdir())))
+        good = cr3.write_mp4(target, (np.zeros((64, 64, 3), np.uint8) for _ in range(10)), 30, (64, 64))
+        ok &= check("เขียนสำเร็จ → ได้ .mp4 สมบูรณ์ ไม่เหลือ .part", good == 10 and Path(target).exists()
+                    and not list(Path(tmp).glob("*.part")))
+
+    # 15.3 ปิดโปรแกรมกลางรอบ → rep_start ถูกปิดด้วย rep_rejected (cause=quit)
+    with tempfile.TemporaryDirectory() as tmp:
+        app = make_app(tmp, ["--no-clips"])
+        app.set_state("PLAY", 0.0); app.tracker.phase = "DOWN"
+        app._interrupt(1.0, "quit")
+        ev = [e for e in app.out.log if e["type"] == "rep_rejected"]
+        ok &= check("ปิดกลางรอบ → rep_rejected cause=quit", len(ev) == 1 and ev[0].get("cause") == "quit", str(ev))
+        # fast_resume ต้องไม่ค้างข้ามรอบ
+        app.fast_resume = True; app.set_state("PAUSED", 2.0); app.command("resume", 3.0)
+        ok &= check("resume แล้ว fast_resume ถูกล้าง (ไม่ข้ามการรอของ LOST ครั้งถัดไป)", app.fast_resume is False)
+
+    # 16) ผลตรวจรอบ 5 (reviewer)
+    # 16.1 มุมศีรษะต้องอยู่ใน ±180° (เดิมจุดเพี้ยนได้ 318°)
+    P0 = pose(0)[None]; v1 = np.ones((1, 33))
+    f_base = sc.features(P0, v1)
+    P1 = pose(0)[None].copy()
+    for i in (sc.NOSE, sc.L_EAR, sc.R_EAR):
+        P1[0, i] = [0.0, 0.05, -0.30]                    # หัวกลับด้านเทียบลำตัว → ผลต่างมุมเกิน 180° ถ้าไม่ห่อ
+    f1 = sc.features(P1, v1)
+    d_ear = float(f1["head_ear"][0] - f_base["head_ear"][0])
+    ok &= check("มุมศีรษะ (หู) ห่อให้อยู่ใน ±180°", -180.0 <= float(f1["head_ear"][0]) <= 180.0 and abs(d_ear) < 360,
+                f"(ได้ {float(f1['head_ear'][0]):.0f}°)")
+
+    # 16.2 value ของข้อ = ค่าที่ต่อเนื่องพอ (ไม่ใช่ยอดเฟรมเดียว) → ok=True ต้องไม่โชว์ค่าเกินเกณฑ์
+    tt = np.arange(30) / 30
+    x = np.full(30, 10.0); x[12] = 99.0                  # สไปก์เฟรมเดียว
+    ok &= check("value: สไปก์เฟรมเดียวไม่ทำให้ value พุ่ง (ตรงกับที่ตัดสิน)", sc._val(tt, x, np.ones(30, bool)) < 20.0,
+                f"(ได้ {sc._val(tt, x, np.ones(30, bool)):.1f})")
+    ok &= check("value: ไม่มีช่วงยาวพอ (เฟรมน้อยกว่า 2) → ยังคืนค่า ไม่ใช่ None",
+                sc._val(np.array([0.0]), np.array([7.0]), np.array([True])) == 7.0)
+
+    # 16.3 เวลาเท่าเกณฑ์พอดีต้องไม่ถูกนับว่าผิดเพราะทศนิยม และข้อความไม่ขึ้น "0.40 (ควร 0.40)"
+    sc.use_profile("oblique")
+    lim = sc.TH["descent_min_s"]
+    a, b = sc._fmt_time(lim - 0.004, lim)
+    ok &= check("ข้อความเวลา: ปัดแล้วเท่าเกณฑ์ → แสดง 3 ตำแหน่ง", a != b, f"({a} vs {b})")
+
+    # 16.4 write_mp4 ล้มตอนมีไฟล์ชื่อเดิมอยู่แล้ว → ไม่ทิ้ง .part (เกิดจริงเมื่อ Unity เปิดคลิปเก่าค้างแล้วชื่อซ้ำ)
+    import clip_recorder as cr4
+    with tempfile.TemporaryDirectory() as tmp:
+        target = str(Path(tmp) / "rep001_1.mp4")
+        cr4.write_mp4(target, (np.zeros((64, 64, 3), np.uint8) for _ in range(10)), 30, (64, 64))
+
+        def boom2():
+            yield np.zeros((64, 64, 3), np.uint8)
+            raise RuntimeError("พัง")
+        n = cr4.write_mp4(target, boom2(), 30, (64, 64))
+        ok &= check("เขียนชื่อซ้ำแล้วล้ม → ไม่มี .part ค้าง และไฟล์เดิมยังอยู่", n == 0 and not list(Path(tmp).glob("*.part"))
+                    and Path(target).exists(), str(sorted(p.name for p in Path(tmp).iterdir())))
+
+    # 16.5 index.json ถูกเปิดค้าง (Windows) → ลองซ้ำ/ไม่ล้ม และไม่ทิ้ง .tmp; event บอก index_ok
+    with tempfile.TemporaryDirectory() as tmp:
+        app = make_app(tmp)
+        app.clip_index = [{"rep_id": 1, "path": "x", "duration_s": 1.0, "annotations": []}]
+        r = app._write_index_file()
+        ok &= check("เขียน index.json ปกติ → True และไม่มี .tmp ค้าง", r is True and not (Path(tmp) / "index.json.tmp").exists())
+        held = open(Path(tmp) / "index.json", "rb")        # จำลองเกมเปิดไฟล์ค้าง (บน Windows ทำให้ os.replace ล้ม)
+        try:
+            import contextlib
+            with contextlib.redirect_stderr(io.StringIO()):
+                r2 = app._write_index_file()
+        finally:
+            held.close()
+        ok &= check("index.json ถูกเปิดค้าง → ไม่ล้ม และไม่ทิ้ง index.json.tmp", r2 in (True, False)
+                    and not (Path(tmp) / "index.json.tmp").exists(), f"(ผล {r2})")
+
+    # 14.1 ตัวกรองต้อง "ติดกัน" จริง ไม่ใช่ผลรวมเวลา และเฟรมเดียวไม่ผ่านแม้ fps ต่ำ
+    for fps in (30, 15, 10):
+        tt = np.arange(30) / fps
+        one = np.zeros(30, bool); one[10] = True
+        apart = np.zeros(30, bool); apart[[3, 25]] = True; apart[10] = True        # ห่างกัน ไม่ติดกัน
+        run = np.zeros(30, bool); run[10:10 + max(2, round(0.12 * fps))] = True
+        r1, r2, r3 = (bool(sc._sustained(tt, m).any()) for m in (one, apart, run))
+        ok &= check(f"{fps} fps: เฟรมเดียว/เฟรมโดดห่างกัน → ไม่นับ, ช่วงติดกัน ≥0.12 วิ → นับ", (not r1) and (not r2) and r3,
+                    f"(1 เฟรม={r1}, ห่างกัน={r2}, ติดกัน={r3})")
+    m = np.zeros(30, bool); m[5:9] = True; m[20] = True
+    out = sc._sustained(np.arange(30) / 30, m)
+    ok &= check("ช่วงที่ผ่านคืน mask เฉพาะช่วงนั้น (span ไม่กินทั้งรอบ)", out[5:9].all() and not out[20] and out.sum() == 4)
+
+    # 14.2 Calibrate: ด่านมุมเข่าใช้มัธยฐาน ไม่ล้างเพราะเฟรมเดียว และมีทางออกเมื่อรอนาน
+    def noisy_knee(t, i):
+        r = standing_raw(t)
+        if i % 10 < 3:                                    # โมเดลคลาดมุมเข่า ~30% ของเฟรม (เหมือนที่เห็นในคลิปจริง)
+            r.W[sc.L_KNEE], r.W[sc.R_KNEE] = [.15, .25, -.3], [-.15, .25, -.3]
+        return r
+    c = sc.Calibrator("oblique"); got = None
+    for i in range(30 * 4):
+        got = c.add(noisy_knee(i / 30, i)) or got
+        if got: break
+    ok &= check("ยืนเข่าตึงแต่เฟรมที่มุมเข่าคลาด 30% → ผ่าน Calibrate (ไม่ค้างเพราะเฟรมเดียว)", got is not None, c.message)
+
+    def half_squat2(t):
+        r = standing_raw(t)
+        r.W[sc.L_KNEE], r.W[sc.R_KNEE] = [.15, .25, -.3], [-.15, .25, -.3]
+        return r
+    c = sc.Calibrator("oblique"); t_ok = None
+    for i in range(int(30 * (sc.CALIB_KNEE_WAIT_S + 4))):
+        if c.add(half_squat2(i / 30)) is not None:
+            t_ok = i / 30; break
+    ok &= check(f"ย่อครึ่งนิ่งนาน → ผ่านได้หลังรอเกิน {sc.CALIB_KNEE_WAIT_S:g} วิ (กันเกมค้าง; ไม่ผ่านก่อนหน้านั้น)",
+                t_ok is not None and t_ok >= sc.CALIB_KNEE_WAIT_S - 0.5, f"t={t_ok}")
+
+    # 14.3 ย่อค้างนาน (นั่งพัก/คุกเข่า) ต้องไม่ปล่อยรอบเปิดค้าง และไม่นับตอนลุกขึ้นเป็นสควอช
+    tr, t, rejects, reps = sc.RepTracker(), 0.0, [], 0
+    for _ in range(30):
+        tr.update(fd(t, 1.0), t); t += 1 / 30
+    for _ in range(int(30 * (sc.MAX_REP_S + 4))):
+        reps += tr.update(fd(t, 0.55), t) is not None
+        if tr.last_reject:
+            rejects.append(tr.last_reject); tr.last_reject = None
+        t += 1 / 30
+    for x in np.linspace(0.55, 1.0, 30):
+        reps += tr.update(fd(t, x), t) is not None
+        if tr.last_reject:
+            rejects.append(tr.last_reject); tr.last_reject = None
+        t += 1 / 30
+    ok &= check(f"ย่อค้างเกิน {sc.MAX_REP_S:g} วิ → rep_rejected too_long และไม่นับตอนลุกขึ้น", "too_long" in rejects and reps == 0,
+                f"(ไม่นับ={rejects}, rep={reps})")
+
+    # 14.4 recalibrate ระหว่างย่อ → ปิดด้วย rep_rejected (เดิมเงียบ ค้างเป็น DOWN)
+    with tempfile.TemporaryDirectory() as tmp:
+        app = make_app(tmp, ["--no-clips"])
+        app.set_state("PLAY", 0.0); app.tracker.phase = "DOWN"
+        app.command("recalibrate", 1.0)
+        ev = [e for e in app.out.log if e["type"] == "rep_rejected"]
+        ok &= check("recalibrate กลางรอบ → rep_rejected interrupted (cause=recalibrate) และ tracker กลับ READY",
+                    len(ev) == 1 and ev[0].get("cause") == "recalibrate" and app.tracker.phase == "READY", str(ev))
+        app.set_state("PLAY", 2.0); app.calib_msg, app.calib_msg_t = "", -1e9
+        app.calib.message = "ก"; app._emit_calib_status(10.0); app.calib.message = "ข"; app._emit_calib_status(10.1)
+        n_status = len([e for e in app.out.log if e["type"] == "calib_status"])
+        ok &= check("calib_status ไม่ส่งถี่กว่า 0.5 วิเมื่อข้อความสลับ (กันกะพริบ)", n_status == 1, f"(ได้ {n_status})")
+
+    # 14.5 Coach card ใช้ tip ตรงกับปัญหา (โหมด Python คุมเทิร์น)
+    import session as ss
+    from collections import Counter
+    tm = ss.TurnManager()
+    tm.error_ids[10] = 5
+    tm.error_text[10] = Counter({"สะโพกขึ้นก่อนไหล่ ลำตัวโน้มไปข้างหน้าตอนลุก": 5})
+    card = tm.coach_card()
+    ok &= check("Coach card ข้อ 10 ผิดเพราะสะโพกขึ้นก่อน → tip พูดเรื่องสะโพก", card and "สะโพก" in card["how_to_fix"], str(card))
+
     print("\nผลรวม:", "ผ่านทั้งหมด" if ok else "มีข้อไม่ผ่าน")
     sys.exit(0 if ok else 1)
 
