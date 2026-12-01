@@ -6,6 +6,11 @@
 ข้อควรระวัง: ป้าย good/bad เป็นของผู้สร้างชุดข้อมูล (แบบรวม ไม่บอกข้อ) ยังไม่ได้ผู้รู้ท่าสควอชยืนยัน
 ใช้: .venv\\Scripts\\python.exe tune_from_eval.py [GOOD_PCT]
 """
+import sys as _sys
+try:  # Windows ภาษาไทยใช้ cp874 พิมพ์ "→" "°" ไม่ได้ตอนส่ง stdout ต่อ → บังคับ UTF-8
+    _sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except (AttributeError, ValueError):
+    pass
 import json
 import re
 import sys

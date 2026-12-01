@@ -3,6 +3,11 @@
 ไม่แทนการทดสอบกับกล้องจริง แต่ตรวจว่าตรรกะที่ขึ้นกับเวลา/การหายของภาพไม่พังและผลไม่เพี้ยนมาก
 ใช้: .venv\\Scripts\\python.exe test_live_sim.py [คลิป]   (ค่าตั้งต้น: คลิป Mendeley ที่ดึงด้วย fetch_dataset.py)
 """
+import sys as _sys
+try:  # Windows ภาษาไทยใช้ cp874 พิมพ์ "→" "°" ไม่ได้ตอนส่ง stdout ต่อ → บังคับ UTF-8
+    _sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except (AttributeError, ValueError):
+    pass
 import sys
 from pathlib import Path
 
@@ -47,7 +52,13 @@ def main():
         summ = next((e for e in ev if e["type"] == "summary"), None)
         lost, back = types.count("camera_lost"), types.count("camera_ok")
         ids = [e["rep_id"] for e in ev if e["type"] == "rep"]
+        # รอบที่ถูกนับต้องไม่คร่อมช่วงกล้องหลุด (เดิมเช็คแค่จำนวนรอบขั้นต่ำ จึงไม่ได้พิสูจน์ว่ารอบที่ขาดไม่ถูกนับ)
+        outages = [tuple(map(float, p.split(":"))) for p in (extra[extra.index("--sim-outage") + 1].split(",")
+                                                               if "--sim-outage" in extra else [])]
+        straddle = [e["rep_id"] for e in ev if e["type"] == "rep"
+                    for a, d in outages if e["t_start_s"] < a and e["t_end_s"] > a + d]
         checks = [
+            ("ไม่มีรอบที่คร่อมช่วงกล้องหลุด" + (f" (คร่อม: {straddle})" if straddle else ""), not straddle),
             ("rep_id ไม่ซ้ำและเพิ่มขึ้นเสมอ", ids == sorted(set(ids))),
             ("จบโปรแกรมปกติ (มี summary)", summ is not None),
             ("ไม่มี error ต่อเฟรม", not errs),

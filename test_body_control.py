@@ -2,6 +2,11 @@
 
 ใช้: .venv\\Scripts\\python.exe test_body_control.py [--clips]
 """
+import sys as _sys
+try:  # Windows ภาษาไทยใช้ cp874 พิมพ์ "→" "°" ไม่ได้ตอนส่ง stdout ต่อ → บังคับ UTF-8
+    _sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except (AttributeError, ValueError):
+    pass
 import sys
 
 import numpy as np

@@ -3,6 +3,11 @@
 ใช้ท่าจากคลิป mixkit_52117 (ท่าดี) แล้วบิดพิกัดใน FrameData ให้เกิดความผิดที่รู้คำตอบ
 ต้องรัน clip_test ได้ก่อน: .venv\\Scripts\\python.exe test_synthetic.py
 """
+import sys as _sys
+try:  # Windows ภาษาไทยใช้ cp874 พิมพ์ "→" "°" ไม่ได้ตอนส่ง stdout ต่อ → บังคับ UTF-8
+    _sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except (AttributeError, ValueError):
+    pass
 import copy
 import sys
 
@@ -45,8 +50,12 @@ def main():
                                                    P[sc.R_KNEE].__setitem__(0, P[sc.R_KNEE][0] - 0.20 * w)), [5]),
         "ย่อตื้น (สะโพกยกขึ้น 0.20 m)": (lambda P, w: [P[i].__setitem__(1, P[i][1] + 0.20 * w)
                                                      for i in (sc.L_HIP, sc.R_HIP, sc.L_SH, sc.R_SH, sc.NOSE, sc.L_EAR, sc.R_EAR)], [9]),
-        "ลำตัวโน้มหน้าเพิ่ม ~45°": (lambda P, w: [P[i].__setitem__(2, P[i][2] + 0.55 * w)
-                                                  for i in (sc.L_SH, sc.R_SH)], [3]),
+        # หัวต้องเลื่อนตามไหล่ (คอปกติ) — เดิมเลื่อนแค่ไหล่ จึงไม่เห็นบั๊กที่ข้อ 1 นับ "ลำตัวโน้ม" เป็น "ก้มหน้า"
+        "ลำตัวโน้มหน้าเพิ่ม ~45° (คอปกติ หัวตามลำตัว)": (lambda P, w: [P[i].__setitem__(2, P[i][2] + 0.55 * w)
+                                                  for i in (sc.L_SH, sc.R_SH, sc.NOSE, sc.L_EAR, sc.R_EAR)], [3]),
+        # 0.40 m ≈ ก้มคอเพิ่ม ~41° ที่จุดต่ำสุด (เกณฑ์มุมเฉียง 35°; 0.25 m ≈ 32° ยังไม่ติด)
+        "ก้มหน้า (หัวเลื่อนไปหน้าเทียบไหล่ 0.40 m)": (lambda P, w: [P[i].__setitem__(2, P[i][2] + 0.40 * w)
+                                                    for i in (sc.NOSE, sc.L_EAR, sc.R_EAR)], [1]),
         "ส้นเท้าซ้ายยก 0.15 m": (lambda P, w: [P[sc.L_HEEL].__setitem__(1, P[sc.L_HEEL][1] + 0.15 * w)], [7]),
         "สะโพกขวาตก 0.10 m": (lambda P, w: P[sc.R_HIP].__setitem__(1, P[sc.R_HIP][1] - 0.10 * w), [4]),
     }

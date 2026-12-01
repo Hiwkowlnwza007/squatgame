@@ -2,6 +2,11 @@
 
 ใช้: .venv\\Scripts\\python.exe clip_test.py testclips\\mixkit_52117.mp4 [mode]
 """
+import sys as _sys
+try:  # Windows ภาษาไทยใช้ cp874 พิมพ์ "→" "°" ไม่ได้ตอนส่ง stdout ต่อ → บังคับ UTF-8
+    _sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except (AttributeError, ValueError):
+    pass
 import json
 import sys
 from pathlib import Path
@@ -11,6 +16,7 @@ import mediapipe as mp
 import numpy as np
 
 import squat_criteria as sc
+from sources import to_model_rgb
 
 MODEL_PATH = Path(__file__).with_name("pose_landmarker_lite.task")
 
@@ -28,7 +34,7 @@ def extract_raws(video_path: str):
             ok, frame = cap.read()
             if not ok:
                 break
-            rgb = np.ascontiguousarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+            rgb = to_model_rgb(frame)                 # ความละเอียดเดียวกับเกมจริง (squat_detector)
             res = det.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb),
                                        int(i * 1000 / fps))
             t = i / fps

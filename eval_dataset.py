@@ -7,6 +7,11 @@
 ข้อควรระวัง: ป้าย "bad" ของชุดข้อมูลหมายถึง "ท่าผิดโดยรวม" ไม่ได้ระบุว่าผิดข้อไหน → ใช้ดูว่ามีข้อไหนแยกสองกลุ่มได้บ้าง
 ไม่ใช่ค่า accuracy ที่เชื่อถือได้ และผู้รู้ท่าสควอชยังไม่ได้ยืนยันป้าย
 """
+import sys as _sys
+try:  # Windows ภาษาไทยใช้ cp874 พิมพ์ "→" "°" ไม่ได้ตอนส่ง stdout ต่อ → บังคับ UTF-8
+    _sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except (AttributeError, ValueError):
+    pass
 import json
 import re
 import sys

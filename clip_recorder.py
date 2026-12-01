@@ -79,11 +79,16 @@ def _font(size):
     return ImageFont.load_default()
 
 
-class FrameRing:
-    """เก็บ (t, jpeg, landmarks) ย้อนหลัง RING_SECONDS วินาที"""
+SKELETON_BG = (28, 28, 28)   # สีพื้นหลังของคลิปแบบ "skeleton" (ไม่มีภาพจริงของผู้เล่น)
 
-    def __init__(self, seconds: float = RING_SECONDS, short_side: int = RING_SHORT_SIDE):
-        self.seconds, self.short_side = seconds, short_side
+
+class FrameRing:
+    """เก็บ (t, jpeg หรือ None, landmarks, vis) ย้อนหลัง RING_SECONDS วินาที
+    store_images=False (คลิปแบบ skeleton): ไม่เก็บภาพจากกล้องเลย เก็บแค่จุดโครงกระดูก → คลิปไม่มีหน้าผู้เล่น"""
+
+    def __init__(self, seconds: float = RING_SECONDS, short_side: int = RING_SHORT_SIDE, store_images: bool = True):
+        self.seconds, self.short_side, self.store_images = seconds, short_side, store_images
+        self.size: tuple[int, int] | None = None     # (w, h) ของภาพในคลิป
         self.buf: deque = deque()
         self._lock = threading.Lock()
 
@@ -91,12 +96,16 @@ class FrameRing:
         """lm_xy: (33,2) พิกัดภาพ 0-1 หรือ None; vis: (33,) หรือ None"""
         h, w = frame_bgr.shape[:2]
         scale = min(1.0, self.short_side / min(h, w))
-        small = cv2.resize(frame_bgr, (int(w * scale) // 2 * 2, int(h * scale) // 2 * 2),
-                           interpolation=cv2.INTER_AREA)
-        ok, jpg = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
-        if not ok:
-            return
-        item = (t, jpg.tobytes(),
+        size = (int(w * scale) // 2 * 2, int(h * scale) // 2 * 2)
+        self.size = size
+        jpg_bytes = None
+        if self.store_images:
+            small = cv2.resize(frame_bgr, size, interpolation=cv2.INTER_AREA)
+            ok, jpg = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
+            if not ok:
+                return
+            jpg_bytes = jpg.tobytes()
+        item = (t, jpg_bytes,
                 None if lm_xy is None else np.asarray(lm_xy, np.float32),
                 None if vis is None else np.asarray(vis, np.float32))
         with self._lock:
@@ -190,7 +199,15 @@ def _joint_center(lm, ids):
     return np.mean([lm[i] for i in ids], axis=0)
 
 
-def iter_clip_frames(entries, annotations, rep_id):
+def _decode(jpg, size):
+    """JPEG → ภาพ BGR หรือพื้นหลังเรียบ (คลิปแบบ skeleton ที่ไม่ได้เก็บภาพ)"""
+    if jpg is None:
+        w, h = size
+        return np.full((h, w, 3), SKELETON_BG, np.uint8)
+    return cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
+
+
+def iter_clip_frames(entries, annotations, rep_id, size=None):
     """สร้างเฟรมของคลิป (generator) — ทำให้อ่านทันกว่าเล่นจริง:
     - สโลว์ SLOW เท่า (ผสมเฟรมให้ลื่น)
     - หยุดภาพ HOLD_S วินาทีที่จุดผิดชัดสุด (สูงสุด MAX_FREEZES จุด) พร้อมสปอตไลต์วงแดงเต้นๆ ที่จุดผิด
@@ -198,7 +215,7 @@ def iter_clip_frames(entries, annotations, rep_id):
     if not entries:
         return
     times = np.array([e[0] for e in entries])
-    imgs = [cv2.imdecode(np.frombuffer(e[1], np.uint8), cv2.IMREAD_COLOR) for e in entries]
+    imgs = [_decode(e[1], size) for e in entries]
     lms, viss = [e[2] for e in entries], [e[3] for e in entries]
     h, w = imgs[0].shape[:2]
     cap_size = int(min(30, max(18, w / 20)))
@@ -340,7 +357,8 @@ class ClipRecorder:
 
     def __init__(self, ring: FrameRing, out_dir: str = "clips"):
         self.ring = ring
-        self.out_dir = Path(out_dir)
+        # พาธเต็ม: เกมอาจเปิด Python จากโฟลเดอร์อื่น พาธแบบ relative ("clips\rep001.mp4") จะหาไฟล์ไม่เจอ
+        self.out_dir = Path(out_dir).resolve()
         self.out_dir.mkdir(parents=True, exist_ok=True)
         self._q: queue.Queue = queue.Queue()
         self._worker = threading.Thread(target=self._run, daemon=True)
@@ -363,17 +381,17 @@ class ClipRecorder:
         entries = self.ring.window(t0, t1)              # snapshot ทันที ก่อนที่ ring จะถูกทับ
         name = f"rep{rep_id:03d}_{'-'.join(str(a['check_id']) for a in annotations)}{tag}.mp4"
         path = str(self.out_dir / name)
-        self._q.put((path, entries, annotations, rep_id, on_done))
+        self._q.put((path, entries, annotations, rep_id, on_done, self.ring.size))
         return path
 
     def _run(self):
         while True:
-            path, entries, annotations, rep_id, on_done = self._q.get()
+            path, entries, annotations, rep_id, on_done, size = self._q.get()
             n = 0
             try:
                 if entries:
-                    h, w = cv2.imdecode(np.frombuffer(entries[0][1], np.uint8), cv2.IMREAD_COLOR).shape[:2]
-                    n = write_mp4(path, iter_clip_frames(entries, annotations, rep_id), OUT_FPS, (w, h))
+                    h, w = _decode(entries[0][1], size).shape[:2]
+                    n = write_mp4(path, iter_clip_frames(entries, annotations, rep_id, (w, h)), OUT_FPS, (w, h))
             except Exception as exc:                    # noqa: BLE001
                 print(f"[clip] error rep {rep_id}: {exc}", flush=True)
             finally:

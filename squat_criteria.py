@@ -27,6 +27,8 @@ CALIB_MIN_FRAMES = 8     # และต้องมีอย่างน้อ�
 CALIB_STILL_M = 0.03     # ช่วงขยับสะโพกสูงสุดระหว่างเก็บค่าฐาน (เมตร)
 STANCE_RATIO_MIN = 0.6   # ระยะข้อเท้า / ระยะไหล่ ต่ำสุดที่ยอมรับ (ท่าเตรียมสควอช)
 STANCE_RATIO_MAX = 1.6   # สูงสุด ถ้าเกินถือว่ากางขากว้างเกินไป
+CALIB_FEET_WAIT_S = 6.0  # ไม่เห็นเท้า (ส้น/ปลายเท้า) นานเท่านี้ ยอม Calibrate ต่อแบบไม่มีแกน fwd (ข้อ 1, 6, ลำตัวโน้มจะวัดไม่ได้)
+                         # ค่าตั้งต้น — กันเกมค้างถ้าตั้งกล้องแล้วเห็นเท้าไม่ได้จริงๆ
 
 # ตัวตรวจนับรอบ (hip_h สัมพัทธ์ = 1.0 ตอนยืน)
 DOWN_LEVEL = 0.80        # ต่ำกว่านี้ถือว่าเริ่มย่อจริง
@@ -83,7 +85,8 @@ TH_MODE = {
         "descent_min_s": 0.40, "ascent_min_s": 0.35, "depth_hip_above_knee_m": 0.10,
     },
     "oblique": {
-        "head_down_deg": 60.0, "torso_side_deg": 40.0, "hip_tilt_m": 0.06, "hip_shift_m": 0.185,
+        # head: วัดเทียบลำตัวแล้ว (เดิมเทียบแนวดิ่ง ลำตัวโน้มก็นับเป็นก้มหน้า จึงเคยต้องผ่อนถึง 60°) — P90 ท่าถูก = 34°
+        "head_down_deg": 35.0, "torso_side_deg": 40.0, "hip_tilt_m": 0.06, "hip_shift_m": 0.185,
         "knee_ratio_drop": 0.19, "knee_in_m": 0.14, "heel_lift_m": 0.08,
         "descent_min_s": 0.40, "ascent_min_s": 0.35, "depth_hip_above_knee_m": 0.10,
     },
@@ -108,7 +111,8 @@ def use_profile(mode: str | None) -> None:
 # ความเชื่อถือของแต่ละแกนในแต่ละโหมดกล้อง (ประเมินเบื้องต้น ต้องยืนยันด้วยการทดลองเทียบมุม)
 # front: เห็นซ้าย-ขวา/ขึ้นลงชัด แต่ความลึก (fwd) จาก z ไม่แน่นอน
 # oblique: ตัวเลือกหลักเมื่อมีกล้องตัวเดียว ทุกแกนปานกลาง ยกเว้น up
-# front_side: ใช้กับคลิป 2 ไฟล์ซิงก์กันเท่านั้น
+# front_side: ใช้กับคลิป 2 ไฟล์ซิงก์กันเท่านั้น — **ยังไม่ได้เขียนส่วนรวมภาพ 2 กล้อง** จึงเอาออกจากตัวเลือกของ
+#   squat_detector.py แล้ว (เดิมเลือกได้กับกล้องตัวเดียว แล้วแกน fwd ได้ความเชื่อถือ high เกินจริง) ห้ามใช้กับกล้องตัวเดียว
 CONF_RANK = {"low": 0, "medium": 1, "high": 2}
 AXIS_QUALITY = {
     "front":      {"lat": "high",   "up": "high", "fwd": "low"},
@@ -254,11 +258,13 @@ def features(P: np.ndarray, vis: np.ndarray) -> dict:
     out["trunk_len"] = masked(np.linalg.norm(trunk, axis=1), (L_SH, R_SH, L_HIP, R_HIP))
     out["shoulder_gap"] = masked(np.abs(P[:, R_SH, 0] - P[:, L_SH, 0]), (L_SH, R_SH))
 
-    ear_ok = _need(vis, (L_EAR, R_EAR, L_SH, R_SH))
-    nose_ok = _need(vis, (NOSE, L_SH, R_SH))
-    head_pt = np.where(ear_ok[:, None], (P[:, L_EAR] + P[:, R_EAR]) / 2, P[:, NOSE])
-    hv = head_pt - sh_mid
-    out["head"] = np.where(ear_ok | nose_ok, _deg(hv[:, 2], hv[:, 1]), nan)
+    # ศีรษะ "เทียบลำตัว" (มุมคอ) ไม่ใช่เทียบแนวดิ่ง — ตอนย่อลำตัวต้องโน้ม หัวที่อยู่แนวเดียวกับลำตัวต้องไม่ถูกนับว่าก้มหน้า
+    # แยกค่าที่ใช้หู กับที่ใช้จมูก (จุดอ้างอิงต่างกัน มุมต่างกันมาก) แล้วเทียบกับค่าฐานของจุดอ้างอิงเดียวกันเท่านั้น
+    trunk_ang = _deg(trunk[:, 2], trunk[:, 1])
+    ear_v = (P[:, L_EAR] + P[:, R_EAR]) / 2 - sh_mid
+    nose_v = P[:, NOSE] - sh_mid
+    out["head_ear"] = masked(_deg(ear_v[:, 2], ear_v[:, 1]) - trunk_ang, (L_EAR, R_EAR, L_SH, R_SH, L_HIP, R_HIP))
+    out["head_nose"] = masked(_deg(nose_v[:, 2], nose_v[:, 1]) - trunk_ang, (NOSE, L_SH, R_SH, L_HIP, R_HIP))
 
     out["heel_L"] = masked(P[:, L_HEEL, 1] - P[:, L_TOE, 1], (L_HEEL, L_TOE))
     out["heel_R"] = masked(P[:, R_HEEL, 1] - P[:, R_TOE, 1], (R_HEEL, R_TOE))
@@ -309,10 +315,12 @@ class Calibrator:
         self.samples: list[RawFrame] = []
         self.message = "ยืนนิ่งในท่าเตรียมสควอช"
         self.baseline: Baseline | None = None
+        self._nofeet_since: float | None = None
 
     def reset(self):
         self.samples.clear()
         self.baseline = None
+        self._nofeet_since = None
 
     @property
     def progress(self) -> float:
@@ -336,10 +344,21 @@ class Calibrator:
             self.samples.clear()
             self.message = "เท้าชิดเกินไป ยืนกางเท้าประมาณช่วงไหล่"
             return None
+        # ต้องเห็นเท้า ไม่งั้นแกน fwd หาไม่ได้ → ข้อ 1, 6, ลำตัวโน้ม ถูกปิดทั้งเซสชันโดยผู้เล่นไม่รู้
+        feet_ok = bool(np.all(raw.vis[[L_HEEL, R_HEEL, L_TOE, R_TOE]] >= VIS_MIN))
+        if feet_ok:
+            self._nofeet_since = None
+        else:
+            if self._nofeet_since is None:
+                self._nofeet_since = raw.t
+            if raw.t - self._nofeet_since < CALIB_FEET_WAIT_S:
+                self.samples.clear()
+                self.message = "มองไม่เห็นเท้า ถอยหลังหรือปรับกล้องให้เห็นถึงปลายเท้า"
+                return None
         if self.samples and raw.t - self.samples[-1].t > MAX_GAP_S:
             self.samples.clear()                      # ภาพขาดช่วง → เริ่มเก็บใหม่ ไม่ต่อข้ามช่องว่าง
         self.samples.append(raw)
-        self.message = "นิ่งไว้..."
+        self.message = "นิ่งไว้..." if feet_ok else "นิ่งไว้... (ไม่เห็นเท้า: บางข้อจะวัดไม่ได้)"
         while len(self.samples) > 1 and raw.t - self.samples[0].t > CALIB_S * 1.5:
             self.samples.pop(0)                       # เก็บแค่หน้าต่างล่าสุด
         if len(self.samples) < CALIB_MIN_FRAMES or self.samples[-1].t - self.samples[0].t < CALIB_S * 0.95:
@@ -414,6 +433,7 @@ class RepTracker:
         self._prev_t = None
         self._last_end_t = -100.0
         self._skip_rep = False
+        self.last_reject: str | None = None   # เหตุผลที่รอบล่าสุดไม่ถูกนับ (ให้แอปส่ง event rep_rejected) แล้วล้างเป็น None
 
     def reset(self):
         """ล้างสถานะชั่วคราว (พัก/กล้องหลุด/เทิร์นใหม่) แต่ **ไม่รีเซ็ตจำนวนรอบ** — rep_id ต้องไม่ซ้ำตลอดเซสชัน
@@ -426,6 +446,8 @@ class RepTracker:
         valid = fd is not None and np.isfinite(fd.rel)
         if self._prev_t is not None and t - self._prev_t > MAX_GAP_S:
             # ภาพขาดช่วงนาน (กล้องหลุด/ค้าง): ทิ้งรอบที่กำลังนับและประวัติก่อนหน้า กันนับรอบข้ามช่องว่าง
+            if self.phase == "DOWN":
+                self.last_reject = "gap"
             self.phase, self._rep, self._pre = "READY", [], []
             self._down_since, self._down_n, self._invalid = None, 0, 0
         self._prev_t = t
@@ -458,10 +480,15 @@ class RepTracker:
             if t - self._down_since >= MIN_DOWN_S and self._down_n >= 2:
                 self.phase = "DOWN"
                 # ย้อนหาจุดเริ่มลง: เฟรมล่าสุดที่ยังสูงกว่า DESCENT_START_LEVEL
+                # ถ้าไม่มี (สควอชต่อเนื่อง ยืนขึ้นไม่สุดระหว่างรอบ) ใช้เฟรมล่าสุดที่ "ยืนขึ้นแล้ว" (> UP_LEVEL) แทน
+                # — เดิมรอบแบบนี้ถูกทิ้งเงียบๆ (ทดลอง: ยืนถึงแค่ 0.94 นับได้ 1/5)
                 k = None
-                for i in range(len(self._pre) - 1, -1, -1):
-                    if self._pre[i].rel >= DESCENT_START_LEVEL:
-                        k = i
+                for level in (DESCENT_START_LEVEL, UP_LEVEL):
+                    for i in range(len(self._pre) - 1, -1, -1):
+                        if self._pre[i].rel >= level:
+                            k = i
+                            break
+                    if k is not None:
                         break
                 if k is None:               # ไม่เคยเห็นท่ายืนก่อนลง (เช่นคลิปเริ่มกลางรอบ) → ไม่นับรอบนี้
                     self._skip_rep = True
@@ -477,11 +504,17 @@ class RepTracker:
     def _finish(self, t):
         rep = Rep(self._rep, self._invalid / max(len(self._rep), 1))
         self.phase = "READY"
-        self._rep, self._pre = [], []
+        # เก็บเฟรมจบรอบ (ยืนขึ้นแล้ว) ไว้เป็นจุดเริ่มของรอบถัดไป เผื่อผู้เล่นย่อต่อทันทีโดยไม่ยืนตรงสุด
+        self._pre = [self._rep[-1]] if self._rep else []
+        self._rep = []
         self._down_since, self._down_n = None, 0
         self._last_end_t = t
-        if rep.invalid_frac > MAX_INVALID_FRAC or self._skip_rep:
-            return None                         # ข้อมูลขาดเยอะ ไม่นับรอบ
+        if self._skip_rep:
+            self.last_reject = "started_mid_rep"      # ไม่เคยเห็นท่ายืนก่อนลง
+            return None
+        if rep.invalid_frac > MAX_INVALID_FRAC:
+            self.last_reject = "missing_data"         # ข้อมูลขาดเยอะ ไม่นับรอบ
+            return None
         self.rep_count += 1
         return rep
 
@@ -530,11 +563,18 @@ def _unknown(cid, conf="low", why="วัดไม่ได้ (จุดที�
 # ---------------------------------------------------------------------------
 # 10 เกณฑ์
 # ---------------------------------------------------------------------------
+def _head_delta(F, base):
+    """มุมก้มศีรษะเทียบลำตัวที่เพิ่มจากท่ายืน: ใช้หูถ้าเห็น ไม่งั้นใช้จมูก (เทียบค่าฐานของจุดเดียวกัน)"""
+    d_ear = _delta(F, base, "head_ear")
+    d_nose = _delta(F, base, "head_nose")
+    return np.where(np.isfinite(d_ear), d_ear, d_nose)
+
+
 def check_01_head(rep, base, mode):
     if not base.fwd_known:
         return _unknown(1)
     _, _, t, _, F, down = _prep(rep)
-    d = _delta(F, base, "head")
+    d = _head_delta(F, base)
     valid = down & np.isfinite(d)
     if not valid.any():
         return _unknown(1)
@@ -798,7 +838,7 @@ def aux_metrics(rep: Rep, base: Baseline) -> dict:
         return float(np.nanmin(x[m])) if m.any() else None
 
     a = {}
-    a["head_down_deg"] = mx(_delta(F, base, "head")) if base.fwd_known else None
+    a["head_down_deg"] = mx(_head_delta(F, base)) if base.fwd_known else None
     a["chest_collapse_ratio"] = mn(F["trunk_len"] / base.feat["trunk_len"])
     a["torso_lean_deg"] = mx(_delta(F, base, "lean")) if base.fwd_known else None
     a["torso_side_deg"] = mx(np.abs(_delta(F, base, "side")))
@@ -884,7 +924,8 @@ def live_flags(fd: FrameData, base: Baseline, mode: str | None = None) -> dict:
     """แจ้งเตือนสดรายเฟรมเฉพาะข้อที่ดูได้ทันที: คืน {ชื่อข้อ: [landmark ids ที่ควรวาดแดง]}"""
     if fd is None or not np.isfinite(fd.rel) or fd.rel >= DOWN_PHASE_REL:
         return {}
-    use_profile(mode or base.mode)
+    mode = mode or base.mode
+    use_profile(mode)
     F = features(fd.P[None], fd.vis[None])
     g = lambda k: F[k][0]
     flags = {}
@@ -898,10 +939,29 @@ def live_flags(fd: FrameData, base: Baseline, mode: str | None = None) -> dict:
         flags["เข่าขวาหุบ"] = [R_KNEE]
     if abs(g("hip_tilt") - base.feat["hip_tilt"]) > TH["hip_tilt_m"]:
         flags["สะโพกเอียง"] = [L_HIP, R_HIP]
-    if g("heel_L") - base.feat["heel_L"] > TH["heel_lift_m"]:
-        flags["ส้นซ้ายยก"] = [L_HEEL]
-    if g("heel_R") - base.feat["heel_R"] > TH["heel_lift_m"]:
-        flags["ส้นขวายก"] = [R_HEEL]
-    if base.fwd_known and g("lean") - base.feat["lean"] > TH["torso_lean_deg"]:
+    # แสดงเฉพาะข้อที่ตอนจบรอบจะถูกนับโทษได้จริง (confidence ≥ medium) ไม่งั้นผู้เล่นเห็นแดงแต่ไม่โดนหัก — สับสน
+    feet_edge = fd.lm is not None and max(fd.lm[i][1] for i in (L_HEEL, R_HEEL, L_TOE, R_TOE)) >= FOOT_EDGE_Y
+    if not feet_edge:
+        if g("heel_L") - base.feat["heel_L"] > TH["heel_lift_m"]:
+            flags["ส้นซ้ายยก"] = [L_HEEL]
+        if g("heel_R") - base.feat["heel_R"] > TH["heel_lift_m"]:
+            flags["ส้นขวายก"] = [R_HEEL]
+    if (base.fwd_known and CONF_RANK[_conf(mode, "fwd")] >= CONF_RANK["medium"]
+            and g("lean") - base.feat["lean"] > TH["torso_lean_deg"]):
         flags["ลำตัวโน้ม"] = [L_SH, R_SH]
     return flags
+
+
+class LiveFlagFilter:
+    """กันป้ายแจ้งเตือนสดกระพริบจาก noise รายเฟรม: แสดงข้อไหนเมื่อเจอต่อเนื่องอย่างน้อย min_s วินาที"""
+
+    def __init__(self, min_s: float | None = None):
+        self.min_s = TH_STRICT["knee_min_bad_s"] if min_s is None else min_s
+        self._since: dict = {}
+
+    def reset(self):
+        self._since.clear()
+
+    def update(self, flags: dict, t: float) -> dict:
+        self._since = {k: self._since.get(k, t) for k in flags}
+        return {k: v for k, v in flags.items() if t - self._since[k] >= self.min_s}

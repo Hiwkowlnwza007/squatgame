@@ -61,7 +61,7 @@
 ### โค้ดหลัก
 | ไฟล์ | หน้าที่ |
 |---|---|
-| `squat_detector.py` | **โปรแกรมหลัก** อ่านกล้อง/คลิป รันสถานะเกม ส่ง event (UDP + stdout) เขียน `clips/index.json` ตัวเลือก: `--source` `--mode` `--udp` `--clips-dir` `--headless` `--loop` ดู `--help` |
+| `squat_detector.py` | **โปรแกรมหลัก** อ่านกล้อง/คลิป รันสถานะเกม ส่ง event (UDP + stdout) เขียน `clips/index.json` ตัวเลือก: `--source` `--mode` (`oblique`/`front`) `--udp` `--cmd-port` (รับคำสั่งจากเกม) `--turn-end-s` `--clip-style` (`video`/`skeleton`) `--clips-dir` `--headless` `--loop` ดู `--help` |
 | `squat_criteria.py` | **เกณฑ์ตรวจท่า 10 ข้อ** (1 ข้อ = 1 ฟังก์ชัน `check_XX`), Calibrate, ตัวนับรอบ, ตัดสินคุณภาพ (`rep_quality`), สร้างข้อมูลของ event `rep` (`rep_payload`), ค่าเกณฑ์ `TH` / `TH_MODE`, ข้อความแนะนำ `TIPS_TH` |
 | `clip_recorder.py` | ตัดคลิปรอบที่ผิด: สโลว์ 0.4 เท่า หยุดภาพที่จุดผิด สปอตไลต์ ป้ายและคำอธิบายไทย (ปรับ `SLOW`, `HOLD_S` ที่บนไฟล์) |
 | `sources.py` | แหล่งภาพ: ไฟล์คลิป, กล้องสด (ต่อใหม่เองเมื่อหลุด), กล้องสดจำลอง (`SimLiveSource`) |
@@ -82,7 +82,7 @@
 ### ทดสอบและจูน
 | ไฟล์ | หน้าที่ |
 |---|---|
-| `test_synthetic.py`, `test_session.py`, `test_body_control.py`, `test_live_sim.py` | ชุดทดสอบอัตโนมัติ (รันด้วย `.venv\Scripts\python.exe <ไฟล์>`) |
+| `test_fixes.py`, `test_synthetic.py`, `test_session.py`, `test_body_control.py`, `test_live_sim.py` | ชุดทดสอบอัตโนมัติ (รันด้วย `.venv\Scripts\python.exe <ไฟล์>`) |
 | `clip_test.py` | รันเกณฑ์กับคลิปเดียวแล้วดูผล |
 | `tune_report.py` | รายงานจูนค่าจากคลิปชื่อ `good_*` / `bad<ID>_*` |
 | `fetch_dataset.py`, `eval_dataset.py`, `tune_from_eval.py` | ดึงชุดข้อมูล Mendeley, ประเมินทั้งชุด, เสนอค่าเกณฑ์ |

@@ -12,6 +12,17 @@ import threading
 import time
 
 import cv2
+import numpy as np
+
+DETECT_WIDTH = 640    # ย่อภาพให้กว้างไม่เกินนี้ก่อนส่งโมเดล — ใช้ค่าเดียวกันทั้งเกมจริงและเครื่องมือจูน/ประเมิน
+                      # (เดิมเครื่องมือจูนใช้ภาพเต็ม แต่เกมใช้ 640 → ผลข้อ 5/7 ต่างกัน ค่าที่จูนจึงไม่ตรงกับที่ใช้จริง)
+
+
+def to_model_rgb(frame):
+    """เฟรม BGR → RGB (ย่อกว้างไม่เกิน DETECT_WIDTH) พร้อมส่งให้ MediaPipe"""
+    small = frame if frame.shape[1] <= DETECT_WIDTH else cv2.resize(
+        frame, (DETECT_WIDTH, int(frame.shape[0] * DETECT_WIDTH / frame.shape[1])), interpolation=cv2.INTER_AREA)
+    return np.ascontiguousarray(cv2.cvtColor(small, cv2.COLOR_BGR2RGB))
 
 
 class FileSource:

@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import socket
+import sys
 import threading
 import time
 from collections import deque
@@ -29,15 +30,19 @@ import body_control as bc
 import clip_recorder as cr
 import session as ss
 import squat_criteria as sc
-from sources import CameraSource, FileSource, SimLiveSource
+from sources import CameraSource, FileSource, SimLiveSource, to_model_rgb
 
 MODEL_PATH = Path(__file__).with_name("pose_landmarker_lite.task")
 CAM_WIDTH, CAM_HEIGHT, CAM_FPS = 1280, 720, 30   # ความละเอียดกล้อง (ลดได้ถ้าเครื่องช้า)
-DETECT_WIDTH = 640           # ย่อภาพก่อนส่งให้โมเดล (ค่าตั้งต้น)
 PREP_S = 3.0                 # เวลาให้เข้าท่าเตรียมก่อนเริ่ม Calibrate
 LOST_RESUME_S = 0.35         # เห็นตัวครบต่อเนื่องกี่วินาทีถึงเล่นต่อหลัง LOST
-TURN_END_S = 8.0             # แสดง Coach card กี่วินาทีก่อนเริ่มเทิร์นใหม่อัตโนมัติ
+TURN_END_S = 8.0             # แสดง Coach card กี่วินาทีก่อนเริ่มเทิร์นใหม่อัตโนมัติ (ค่าตั้งต้นของ --turn-end-s; 0 = รอเกมสั่ง)
 WINDOW = "Form Quest"
+REJECT_TH = {   # ข้อความบอกผู้เล่นเมื่อรอบไม่ถูกนับ (event rep_rejected)
+    "started_mid_rep": "ไม่เห็นท่ายืนก่อนย่อ ยืนตรงก่อนแล้วค่อยย่อใหม่",
+    "missing_data": "มองไม่เห็นตัวช่วงย่อ รอบนี้ไม่นับ ยืนให้เห็นทั้งตัว",
+    "gap": "ภาพขาดช่วงระหว่างย่อ รอบนี้ไม่นับ",
+}
 FONT_PATHS = cr.FONT_PATHS
 
 
@@ -56,8 +61,8 @@ class Emitter:
     def emit(self, ev: dict, stdout: bool = True):
         line = json.dumps(ev, ensure_ascii=False)
         with self.lock:
-            if stdout and not self.quiet:
-                print(line, flush=True)
+            # ส่ง UDP ก่อน แล้วค่อยพิมพ์: เดิมพิมพ์ก่อน ถ้า stdout ถูกส่งต่อ (Unity เปิด Python / > log.txt) บนเครื่องภาษาไทย
+            # ตัว "°" พิมพ์ไม่ได้ → exception → UDP ไม่ถูกส่ง และ rep นั้นหายจากเกม
             if self.sock:
                 try:
                     self.sock.sendto(line.encode("utf-8"), self.addr)
@@ -65,6 +70,11 @@ class Emitter:
                     pass
             if ev.get("type") != "pointer":
                 self.log.append(ev)
+            if stdout and not self.quiet:
+                try:
+                    print(line, flush=True)
+                except (UnicodeEncodeError, OSError, ValueError):
+                    pass                                   # พิมพ์ไม่ได้ต้องไม่ทำให้เกมเสียผล
 
 
 # ---------------------------------------------------------------------------
@@ -125,8 +135,10 @@ class App:
         self.pause_menu = bc.Menu([bc.Button("RESUME", "เล่นต่อ", 0.30, 0.38, 0.40, 0.14),
                                    bc.Button("QUIT", "ออก", 0.30, 0.60, 0.40, 0.14)])
         self.next_menu = bc.Menu([bc.Button("NEXT", "เทิร์นต่อไป", 0.30, 0.74, 0.40, 0.13)])
-        self.ring = cr.FrameRing()
+        self.ring = cr.FrameRing(store_images=(args.clip_style == "video"))
         self.recorder = None if args.no_clips else cr.ClipRecorder(self.ring, args.clips_dir)
+        self.live_filter = sc.LiveFlagFilter()
+        self.turn_end_s = args.turn_end_s
         self.calib = sc.Calibrator(self.mode)
         self.tracker = sc.RepTracker()
         self.turns = ss.TurnManager()
@@ -148,6 +160,14 @@ class App:
         self.quit = False
         self.clip_index: list[dict] = []
         self.index_lock = threading.Lock()
+        if self.recorder is not None:
+            # เริ่มเซสชันใหม่ = ล้าง index.json (เดิมค้างจากรอบก่อน → ถ้ารอบนี้ไม่มีข้อผิด เกมจะเปิดคลิปของผู้เล่นคนก่อน)
+            self._write_index_file()
+
+    def _write_index_file(self):
+        d = Path(self.args.clips_dir)
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "index.json").write_text(json.dumps(self.clip_index, ensure_ascii=False, indent=1), encoding="utf-8")
 
     def _write_index(self, rep_id, path, dur, annotations):
         """clips/index.json = รายการคลิปทั้งเซสชัน ให้เกมอ่านตอนจบเกม (กันพลาด UDP/เกมเปิดทีหลัง)"""
@@ -157,9 +177,7 @@ class App:
             self.clip_index = [c for c in self.clip_index if c["rep_id"] != rep_id]
             self.clip_index.append({"rep_id": rep_id, "path": path, "duration_s": dur, "annotations": annotations})
             self.clip_index.sort(key=lambda c: c["rep_id"])
-            Path(self.args.clips_dir).mkdir(parents=True, exist_ok=True)
-            (Path(self.args.clips_dir) / "index.json").write_text(
-                json.dumps(self.clip_index, ensure_ascii=False, indent=1), encoding="utf-8")
+            self._write_index_file()
 
     def on_camera_lost(self):
         """กล้องหลุด/ไม่มีภาพ: เล่นต่อไม่ได้ → หยุดเกม (ไม่หักเลือด) รอภาพกลับมา"""
@@ -190,8 +208,32 @@ class App:
 
     def begin_play(self, t):
         self.tracker.reset()
+        self.live_filter.reset()
         self.last_rep = None
         self.set_state("PLAY", t)
+
+    # ----- คำสั่งจากเกม (Unity → Python ทาง UDP --cmd-port) -----
+    def command(self, cmd: str, t: float):
+        """start / pause / resume / next_turn / recalibrate / quit — ทำได้เฉพาะสถานะที่สมเหตุสมผล ไม่งั้นไม่ทำอะไร"""
+        st = self.state
+        if cmd == "start" and st == "MENU":
+            self.start_game(t)
+        elif cmd == "pause" and st in ("PLAY", "LOST"):
+            self.set_state("PAUSED", t)
+        elif cmd == "resume" and st == "PAUSED":
+            self.begin_play(t)
+        elif cmd == "next_turn" and st == "TURN_END":
+            self.turns.new_turn()
+            self.begin_play(t)
+        elif cmd == "recalibrate" and st != "MENU":
+            self.calib.reset()
+            self.set_state("PREP", t)
+        elif cmd == "quit":
+            self.quit = True
+        else:
+            self.out.emit({"type": "command_ignored", "cmd": cmd, "state": st, "t": round(t, 3)})
+            return
+        self.out.emit({"type": "command_ok", "cmd": cmd, "t": round(t, 3)})
 
     # ----- ต่อเฟรม -----
     def step(self, frame, raw: sc.RawFrame | None, t: float, t_grab: float):
@@ -242,7 +284,8 @@ class App:
                 self.quit = True
         elif st == "TURN_END":
             clicked = self.next_menu.update(ctrl["pointer"], t)
-            if clicked == "NEXT" or gesture == "start" or t - self.state_t >= TURN_END_S:
+            auto = self.turn_end_s > 0 and t - self.state_t >= self.turn_end_s   # 0 = รอเกมสั่ง/ผู้เล่นกด ไม่ไปต่อเอง
+            if clicked == "NEXT" or gesture == "start" or auto:
                 self.turns.new_turn()
                 self.begin_play(t)
         return ctrl
@@ -253,11 +296,16 @@ class App:
             return
         self.ring.add(t, self._frame_for_ring, None if raw is None else raw.lm, None if raw is None else raw.vis)
         fd = sc.to_player(raw, self.base) if valid else None
-        self.live = sc.live_flags(fd, self.base, self.mode) if fd is not None else {}
+        raw_flags = sc.live_flags(fd, self.base, self.mode) if fd is not None else {}
+        self.live = self.live_filter.update(raw_flags, t)        # ต้องเจอต่อเนื่อง ≥0.1 วิ กันกระพริบ
         phase_before = self.tracker.phase
         rep = self.tracker.update(fd, t)
         if phase_before == "READY" and self.tracker.phase == "DOWN":      # เริ่มย่อ → บอกเกมทันที
             self.out.emit({"type": "rep_start", "t": round(t, 3)})
+        if self.tracker.last_reject:                                       # รอบที่ไม่นับ → บอกเหตุผล (เดิมเงียบ)
+            self.out.emit({"type": "rep_rejected", "reason": self.tracker.last_reject, "t": round(t, 3),
+                           "message": REJECT_TH.get(self.tracker.last_reject, "")})
+            self.tracker.last_reject = None
         if self.tracker.tracking_lost:
             self.lost_since = None
             self.out.emit({"type": "tracking_lost", "t": round(t, 3), "note": "หยุดเกม ไม่หักเลือด"})
@@ -391,6 +439,37 @@ def pct(a, p):
     return float(np.percentile(a, p)) if len(a) else float("nan")
 
 
+COMMANDS = ("start", "pause", "resume", "next_turn", "recalibrate", "quit")
+
+
+def open_cmd_socket(port: int):
+    """เปิดพอร์ตรับคำสั่งจากเกม (ไม่บล็อก) หรือ None ถ้า port = 0"""
+    if not port:
+        return None
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind(("127.0.0.1", port))
+    s.setblocking(False)
+    return s
+
+
+def read_commands(sock) -> list:
+    """อ่านคำสั่งที่ค้างอยู่ทั้งหมด รับได้ทั้ง JSON {"cmd": "pause"} และข้อความเปล่า "pause" """
+    out = []
+    while sock is not None:
+        try:
+            data, _ = sock.recvfrom(4096)
+        except (BlockingIOError, ConnectionResetError, OSError):
+            break
+        text = data.decode("utf-8", "replace").strip()
+        try:
+            cmd = json.loads(text).get("cmd", "")
+        except (ValueError, AttributeError):
+            cmd = text
+        if cmd in COMMANDS:
+            out.append(cmd)
+    return out
+
+
 def make_source(args):
     if args.sim_fps or args.sim_drop or args.sim_jitter or args.sim_outage:
         outages = []
@@ -406,7 +485,8 @@ def make_source(args):
 def build_parser():
     ap = argparse.ArgumentParser()
     ap.add_argument("--source", default="0", help="เลขกล้อง หรือพาธคลิป")
-    ap.add_argument("--mode", default="oblique", choices=["front", "oblique", "front_side"])
+    # front_side ถูกเอาออก: ยังไม่ได้ทำส่วนรวมภาพ 2 กล้อง (ใช้กล้องตัวเดียวแล้วได้ความเชื่อถือเกินจริง)
+    ap.add_argument("--mode", default="oblique", choices=["front", "oblique"])
     ap.add_argument("--udp", default=None, help="host:port ที่ส่ง event ให้เกม (เช่น 127.0.0.1:5005)")
     ap.add_argument("--headless", action="store_true", help="ไม่เปิดหน้าต่าง (ทดสอบกับคลิป)")
     ap.add_argument("--auto-baseline", action="store_true", help="(เฉพาะคลิป) หาค่าฐานจากคลิปเอง ข้ามเมนู/Calibrate")
@@ -414,6 +494,12 @@ def build_parser():
     ap.add_argument("--loop", action="store_true", help="(เฉพาะคลิป) เล่นวนซ้ำ")
     ap.add_argument("--clips-dir", default="clips")
     ap.add_argument("--no-clips", action="store_true")
+    ap.add_argument("--clip-style", default="video", choices=["video", "skeleton"],
+                    help="video = ภาพจริง+โครงกระดูก (เห็นหน้าผู้เล่น) / skeleton = โครงกระดูกบนพื้นเรียบ ไม่เก็บภาพกล้องเลย")
+    ap.add_argument("--cmd-port", type=int, default=0,
+                    help="พอร์ต UDP รับคำสั่งจากเกม (start/pause/resume/next_turn/recalibrate/quit) 0 = ปิด")
+    ap.add_argument("--turn-end-s", type=float, default=TURN_END_S,
+                    help="จบเทิร์นแล้วเริ่มเทิร์นใหม่เองหลังกี่วินาที (0 = รอเกมส่ง next_turn หรือผู้เล่นกด)")
     ap.add_argument("--quiet", action="store_true", help="ไม่พิมพ์ event ทาง stdout")
     ap.add_argument("--max-seconds", type=float, default=0)
     ap.add_argument("--sim-fps", type=float, default=0, help="จำลองกล้องสด: ลด fps (เช่น 12)")
@@ -423,7 +509,17 @@ def build_parser():
     return ap
 
 
+def use_utf8_stdout():
+    """ให้ stdout เป็น UTF-8 เสมอ (Windows ภาษาไทยใช้ cp874 ซึ่งพิมพ์ "°" "→" ไม่ได้ตอน stdout ถูกส่งต่อ)"""
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
 def main(argv=None, source=None):
+    use_utf8_stdout()
     args = build_parser().parse_args(argv)
     if not MODEL_PATH.exists():
         raise FileNotFoundError(f"ต้องมีโมเดล pose_landmarker_lite.task ที่ {MODEL_PATH}")
@@ -448,11 +544,16 @@ def main(argv=None, source=None):
         base_options=mp.tasks.BaseOptions(model_asset_path=str(MODEL_PATH)),
         running_mode=mp.tasks.vision.RunningMode.VIDEO, num_poses=1)
     last_ms, prev_t, errors_in_row = -1, None, 0
+    cmd_sock = open_cmd_socket(args.cmd_port)
     try:
         with mp.tasks.vision.PoseLandmarker.create_from_options(options) as det:
             if not args.headless:
                 cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
             while not app.quit:
+                for cmd in read_commands(cmd_sock):
+                    app.command(cmd, app.last_t)
+                if app.quit:
+                    break
                 status, frame, t, t_grab = src.read()
                 if status == "end":
                     break
@@ -474,10 +575,7 @@ def main(argv=None, source=None):
                 app.last_t = t
                 try:
                     app._frame_for_ring = frame
-                    small = frame if frame.shape[1] <= DETECT_WIDTH else cv2.resize(
-                        frame, (DETECT_WIDTH, int(frame.shape[0] * DETECT_WIDTH / frame.shape[1])),
-                        interpolation=cv2.INTER_AREA)
-                    rgb = np.ascontiguousarray(cv2.cvtColor(small, cv2.COLOR_BGR2RGB))
+                    rgb = to_model_rgb(frame)              # ฟังก์ชันเดียวกับเครื่องมือจูน (ความละเอียดเท่ากัน)
                     ms = max(int(t * 1000), last_ms + 1)          # timestamp ที่ส่งให้ MediaPipe ต้องเพิ่มขึ้นเสมอ
                     last_ms = ms
                     res = det.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), ms)
@@ -510,6 +608,8 @@ def main(argv=None, source=None):
                         if app.state == "PLAY":
                             app.tracker.reset()
     finally:
+        if cmd_sock is not None:
+            cmd_sock.close()
         src.close()
         cv2.destroyAllWindows()
         if app.recorder:
