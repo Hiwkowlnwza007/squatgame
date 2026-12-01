@@ -289,8 +289,8 @@ def main():
                 sc.tip_for({"id": 4, "issues": ["สะโพกเลื่อนไปด้านข้าง"]}) != sc.tip_for({"id": 4, "issues": ["สะโพกสองข้างสูงไม่เท่ากัน"]}))
     ok &= check("ข้อที่ไม่มีแยกปัญหา → ใช้ tip เดิม", sc.tip_for({"id": 5, "issues": ["เข่าหุบเข้าด้านใน"]}) == sc.TIPS_TH[5])
     sc.use_profile("oblique")
-    d = sc.detail_text({"id": 6, "value": sc.TH["shin_deg"] + 0.2, "issues": ["x"]})
-    ok &= check("ข้อความตัวเลขไม่ขึ้น '50° (ควรไม่เกิน 50°)' เมื่อปัดแล้วเท่ากัน", d is not None and "." in d, str(d))
+    d = sc.detail_text_tech({"id": 6, "value": sc.TH["shin_deg"] + 0.2, "issues": ["x"]})
+    ok &= check("ข้อความเชิงเทคนิคไม่ขึ้น '50° (ควรไม่เกิน 50°)' เมื่อปัดแล้วเท่ากัน", d is not None and "." in d, str(d))
 
     # 13.2 คลิปไม่ยาวเกินกำหนด แม้ช่วงที่ผิดยาวมาก
     import clip_recorder as cr2
@@ -530,6 +530,69 @@ def main():
     ok &= check("อ่านคำสั่งมีพารามิเตอร์ทาง UDP ได้ (JSON) ส่วนข้อความเปล่าที่ต้องมี step ก็ถูกส่งต่อให้ตรวจเอง",
                 got[0] == ("tutorial_step", {"step": 3}) and got[-1] == "pause", str(got))
     srv2.close(); tx2.close()
+
+    # 18) ข้อความที่ผู้เล่นอ่าน: คำธรรมดา ไม่มีองศา บอกทิศ/มากน้อย/ต้องแก้อีกแค่ไหน
+    sc.use_profile("oblique")
+    TH_ = sc.TH
+    samples = [
+        {"id": 1, "value": TH_["head_down_deg"] + 1, "issues": ["ก้มหน้ามากเกินไป"]},
+        {"id": 1, "value": TH_["head_down_deg"] * 2.2, "issues": ["ก้มหน้ามากเกินไป"]},
+        {"id": 3, "value": TH_["torso_lean_deg"] + 8, "issues": ["โน้มลำตัวไปข้างหน้ามากเกินไป"]},
+        {"id": 4, "value": 0.07, "issues": ["สะโพกสองข้างสูงไม่เท่ากัน"]},
+        {"id": 6, "value": TH_["shin_deg"] + 24, "issues": ["x"]},
+        {"id": 7, "value": 0.09, "issues": ["x"]},
+        {"id": 8, "value": 0.2, "issues": ["x"]},
+        {"id": 9, "value": TH_["depth_hip_above_knee_m"] + 0.05, "issues": ["x"]},
+        {"id": 10, "value": 0.2, "issues": ["ลุกขึ้นเร็วเกินไป ควบคุมจังหวะ"]},
+    ]
+    texts = [sc.detail_text(r) for r in samples]
+    ok &= check("detail_text: ทุกข้อมีข้อความ ไม่มีสัญลักษณ์องศา/คำว่า 'ควรไม่เกิน' และมีลูกศรบอกวิธีแก้",
+                all(t and "°" not in t and "ควรไม่เกิน" not in t and "→" in t for t in texts), str(texts))
+    ok &= check("detail_text: เกินนิดเดียว = 'เกินไปนิดหน่อย' (ไม่ใช่ 'ผิดเล็กน้อย') ส่วนเกินเท่าตัว = 'เกินไปมาก'",
+                "เกินไปนิดหน่อย" in texts[0] and "เกินไปมาก" in texts[1] and "เล็กน้อย" not in texts[0], f"{texts[0]} | {texts[1]}")
+    ok &= check("detail_text: ความลึกบอกเป็น ซม. ที่ต้องย่อเพิ่ม (0.05 ม. = 5 ซม.)", "5 ซม." in texts[7], texts[7])
+    ok &= check("detail_text: ไม่มีค่า/ข้ออื่น → None (ไม่ล้ม)", sc.detail_text({"id": 5, "value": 0.3, "issues": ["เข่าหุบ"]}) is None
+                and sc.detail_text({"id": 1, "value": None, "issues": []}) is None)
+    pl = sc.rep_payload(1, sc.Rep([], 0.0), [sc._res(1, False, "medium", ["ก้มหน้ามากเกินไป"], [0.0, 1.0], TH_["head_down_deg"] + 20)])
+    ann = pl["annotations"][0] if pl["annotations"] else {}
+    ok &= check("payload: detail เป็นคำธรรมดา และเก็บข้อความเทคนิคไว้ที่ detail_tech (ไว้จูน)",
+                ann.get("detail") and "°" not in ann["detail"] and "°" in (ann.get("detail_tech") or ""), str(ann))
+
+    # 19) ผลตรวจ reviewer รอบ 6: คำสั่งแปลกต้องไม่ล้มโปรแกรม + ชนิดข้อมูลเข้ม + ข้อความไม่พังเมื่อเกณฑ์เป็น 0
+    inf = float("inf")
+    ok &= check("as_int/normalize: ปฏิเสธ bool, สตริง, dict, 1.9, Infinity, NaN; รับ 2.0",
+                sc.as_int(True) is None and sc.as_int("2") is None and sc.as_int(1.9) is None and sc.as_int(inf) is None
+                and sc.as_int(float("nan")) is None and sc.as_int(2.0) == 2 and sc.as_int(3) == 3
+                and sc.normalize_check_ids([True]) is None and sc.normalize_check_ids("123") is None
+                and sc.normalize_check_ids({"4": 1}) is None and sc.normalize_check_ids([1.9, 2]) is None
+                and sc.normalize_check_ids([inf]) is None and sc.normalize_check_ids([2.0, 1]) == [1, 2])
+    with tempfile.TemporaryDirectory() as tmp:
+        app = make_app(tmp)
+        crashed = None
+        for c, a in (("set_checks", {"ids": [inf]}), ("tutorial_step", {"step": inf}), ("tutorial_step", {"step": 1e400}),
+                     ("tutorial_step", {"step": True}), ("set_checks", {"ids": "123"}), ("tutorial_step", {"step": "2"})):
+            try:
+                app.command(c, 1.0, a)
+            except Exception as exc:                          # noqa: BLE001
+                crashed = (c, a, repr(exc))
+        bad = [e for e in app.out.log if e["type"] == "command_ignored"]
+        ok &= check("คำสั่งโหมดสอนที่ค่าแปลก (Infinity/1e400/bool/สตริง) → command_ignored ไม่ล้ม และไม่เปลี่ยนค่า",
+                    crashed is None and len(bad) == 6 and app.active_checks is None, str(crashed or len(bad)))
+        app.last_rep = {"rep_id": 1}
+        app.command("tutorial_step", 2.0, {"step": 1})
+        ok &= check("เปลี่ยนข้อที่ตรวจ → ล้างผลรอบก่อนที่ค้างบนจอ", app.last_rep is None)
+    sc.use_profile("oblique")
+    old_lim = sc.TH["head_down_deg"]
+    try:
+        sc.TH["head_down_deg"] = 0.0
+        t0 = sc.detail_text({"id": 1, "value": 5.0, "issues": ["x"]})
+    except Exception as exc:                                  # noqa: BLE001
+        t0 = f"พัง {exc!r}"
+    finally:
+        sc.TH["head_down_deg"] = old_lim
+    ok &= check("detail_text: เกณฑ์เป็น 0 ไม่หารศูนย์", isinstance(t0, str) and "พัง" not in t0, str(t0))
+    ok &= check("detail_text ข้อ 8: เวลาใกล้เกณฑ์ไม่ปัดจนขัดกัน (0.37 → '0.37' ไม่ใช่ '0.4')",
+                "0.37" in (sc.detail_text({"id": 8, "value": 0.37, "issues": ["x"]}) or ""))
 
     print("\nผลรวม:", "ผ่านทั้งหมด" if ok else "มีข้อไม่ผ่าน")
     sys.exit(0 if ok else 1)

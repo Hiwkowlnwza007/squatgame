@@ -115,7 +115,7 @@ class ThaiText:
             w, h = int(f.getlength(text)) + 4, int(size * 1.5)
             m = Image.new("L", (w, h), 0)
             cr.draw_thai(ImageDraw.Draw(m), (2, 0), text, f, 255)
-            self.cache[key] = (np.asarray(m, np.float32)[..., None] / 255.0, np.array(color[::-1], np.float32))
+            self.cache[key] = (np.asarray(m, np.float32)[..., None] / 255.0, np.array(color, np.float32))   # ผู้เรียกส่งสีเป็น BGR (แบบ OpenCV) อยู่แล้ว — เดิมกลับลำดับซ้ำ ทำให้ BAD(แดง) ขึ้นเป็นน้ำเงิน
             if len(self.cache) > 400:
                 self.cache.pop(next(iter(self.cache)))
         a, col = self.cache[key]
@@ -160,6 +160,7 @@ class App:
         self.state = "MENU"
         self.state_t = 0.0
         self.last_rep = None
+        self._rep_active, self._rep_active_set = None, False   # ชุดข้อที่ตรวจ ณ ตอนเริ่มย่อ (เปลี่ยนข้อกลางรอบไม่กระทบรอบนั้น)
         self.active_checks = None                      # None = ตรวจครบ 10 ข้อ; รายการเลขข้อ = โหมดสอน (เกมสั่งทาง set_checks/tutorial_step)
         self.live = {}
         self.lost_since = None
@@ -295,25 +296,22 @@ class App:
             self.out.emit({"type": "tutorial_steps", "steps": sc.tutorial_steps(), "t": round(t, 3)})
             return True
         if cmd == "all_checks":
-            self.active_checks = None
+            self.active_checks, self.last_rep = None, None
             self.out.emit({"type": "checks_set", "check_ids": list(range(1, 11)), "t": round(t, 3)})
             return True
         if cmd == "tutorial_step":
             steps = sc.tutorial_steps()
-            try:
-                n = int(args.get("step"))
-            except (TypeError, ValueError):
-                n = 0
+            n = sc.as_int(args.get("step")) or 0                  # ไม่รับ bool/สตริง/1.9/Infinity
             if not 1 <= n <= len(steps):
                 return False
-            self.active_checks = steps[n - 1]["check_ids"]
+            self.active_checks, self.last_rep = steps[n - 1]["check_ids"], None
             self.out.emit({"type": "tutorial_step", **steps[n - 1], "t": round(t, 3)})
             return True
         if cmd == "set_checks":
             ids = sc.normalize_check_ids(args.get("ids"))
             if ids is None:
                 return False
-            self.active_checks = ids
+            self.active_checks, self.last_rep = ids, None
             self.out.emit({"type": "checks_set", "check_ids": ids, "t": round(t, 3)})
             return True
         return False
@@ -417,6 +415,8 @@ class App:
         rep = self.tracker.update(fd, t)
         if phase_before == "READY" and self.tracker.phase == "DOWN":      # เริ่มย่อ → บอกเกมทันที
             self.out.emit({"type": "rep_start", "t": round(t, 3)})
+            self._rep_active = None if self.active_checks is None else list(self.active_checks)
+            self._rep_active_set = True
         rejected_now = bool(self.tracker.last_reject)
         if self.tracker.last_reject:                                       # รอบที่ไม่นับ → บอกเหตุผล (เดิมเงียบ)
             self.out.emit({"type": "rep_rejected", "reason": self.tracker.last_reject, "t": round(t, 3),
@@ -433,12 +433,19 @@ class App:
         if rep is None:
             return
         results = sc.evaluate_rep(rep, self.base, self.mode)
-        active = self.active_checks
+        active = self._rep_active if self._rep_active_set else self.active_checks
+        self._rep_active_set = False
         if active is not None:                          # โหมดสอน: นับเฉพาะข้อที่เกมเลือก (ข้อที่เหลือไม่โทษ ไม่เข้าคลิป)
             results = [r for r in results if r["id"] in active]
         payload = sc.rep_payload(self.tracker.rep_count, rep, results, base=self.base)
         payload["type"] = "rep"
         payload["active_checks"] = list(active) if active is not None else None
+        if active is not None:
+            # "ผ่านขั้นสอน" ต้องวัดได้จริง: ข้อที่วัดไม่ได้/ความเชื่อถือต่ำ (ไม่ถูกนับโทษ) ไม่ใช่ "ผ่าน" → แยกเป็น unmeasured
+            # (ข้อ 2 อกเป็น proxy ความเชื่อถือต่ำเสมอ ไม่นับ)
+            unm = [r["id"] for r in results if r["id"] != 2 and (r["ok"] is None or r["confidence"] == "low")]
+            payload["unmeasured_ids"] = unm
+            payload["step_status"] = "failed" if payload["penalty_ids"] else ("unmeasured" if unm else "passed")
         path = None
         if self.recorder is not None:
             rid = payload["rep_id"]
@@ -502,6 +509,22 @@ class App:
                 lr = self.last_rep
                 col = {"PERFECT": (0, 255, 0), "GOOD": (0, 255, 255), "BAD": (0, 0, 255)}[lr["quality"]]
                 T(disp, f"ครั้งที่ {lr['rep_id']}: {lr['quality']}", (16, 50), 26, col)
+                # บอกว่าผิดข้อไหน/ต้องแก้ยังไง เป็นคำธรรมดา (ล่างซ้าย กันชนกับป้ายเตือนสดด้านบน) แสดงค้างจนจบรอบถัดไป
+                font, rows = self.tt._font(22), []
+                for a in (lr.get("annotations") or []):
+                    for ln in cr._wrap(f"{a['name']}: {a['what_wrong']}", font, w - 40):
+                        rows.append((ln, (80, 80, 255)))
+                    if a.get("detail"):
+                        for ln in cr._wrap("   " + a["detail"], font, w - 40):
+                            rows.append((ln, (255, 255, 255)))
+                rows = rows[:6]
+                if rows:
+                    y0 = h - 40 - 30 * len(rows)
+                    ov = disp.copy()
+                    cv2.rectangle(ov, (0, y0 - 8), (w, h - 36), (0, 0, 0), -1)
+                    disp[:] = cv2.addWeighted(ov, 0.6, disp, 0.4, 0)
+                    for k, (txt, col2) in enumerate(rows):
+                        T(disp, txt, (16, y0 + 30 * k), 22, col2)
             else:
                 T(disp, "ย่อสควอชได้เลย  (ยกสองมือเหนือหัวเพื่อพัก)", (16, 50), 24, (200, 200, 200))
             for i, name in enumerate(self.live):
@@ -696,10 +719,15 @@ def main(argv=None, source=None):
                 cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
             while not app.quit:
                 for cmd in read_commands(cmd_sock):
-                    if isinstance(cmd, tuple):
-                        app.command(cmd[0], app.last_t, cmd[1])
-                    else:
-                        app.command(cmd, app.last_t)
+                    try:                                          # คำสั่งแปลกจากเกมต้องไม่ทำให้โปรแกรมล่ม
+                        if isinstance(cmd, tuple):
+                            app.command(cmd[0], app.last_t, cmd[1])
+                        else:
+                            app.command(cmd, app.last_t)
+                    except Exception as exc:                      # noqa: BLE001
+                        app.out.emit({"type": "command_ignored", "cmd": cmd[0] if isinstance(cmd, tuple) else cmd,
+                                      "state": app.state, "t": round(app.last_t, 3),
+                                      "reason": f"คำสั่งทำงานไม่ได้: {type(exc).__name__}"})
                 if app.quit:
                     break
                 status, frame, t, t_grab = src.read()

@@ -202,13 +202,27 @@ def tutorial_steps() -> list:
             for n in range(1, len(NAMES_TH) + 1)]
 
 
-def normalize_check_ids(ids) -> list | None:
-    """รับรายการเลขข้อ (1-10) คืนรายการที่เรียงและไม่ซ้ำ หรือ None ถ้าไม่ถูกต้อง/ว่าง"""
-    try:
-        out = sorted({int(i) for i in ids})
-    except (TypeError, ValueError):
+def as_int(x) -> int | None:
+    """แปลงเป็นจำนวนเต็มแบบเข้ม: รับ int หรือ float ที่เป็นจำนวนเต็มพอดี (2.0) เท่านั้น
+    ไม่รับ bool / สตริง / 1.9 / NaN / Infinity (คำสั่ง UDP จาก Unity ที่ชนิดข้อมูลผิดต้องถูกปฏิเสธ ไม่ใช่ตีความเดาเอา)"""
+    if isinstance(x, bool):
         return None
-    if not out or any(i < 1 or i > len(NAMES_TH) for i in out):
+    if isinstance(x, int):
+        return x
+    if isinstance(x, float) and math.isfinite(x) and x.is_integer():
+        return int(x)
+    return None
+
+
+def normalize_check_ids(ids) -> list | None:
+    """รับ list ของเลขข้อ (1-10) คืนรายการที่เรียงและไม่ซ้ำ หรือ None ถ้าไม่ถูกต้อง/ว่าง (ไม่รับสตริง/dict/ค่าที่ไม่ใช่จำนวนเต็ม)"""
+    if not isinstance(ids, (list, tuple)):
+        return None
+    nums = [as_int(i) for i in ids]
+    if not nums or any(n is None for n in nums):
+        return None
+    out = sorted(set(nums))
+    if any(n < 1 or n > len(NAMES_TH) for n in out):
         return None
     return out
 
@@ -727,7 +741,7 @@ def check_04_hips(rep, base, mode):
     if bad_s.any():
         issues.append("สะโพกเลื่อนไปด้านข้าง"); spans.append(_span(t, bad_s))
     conf = _conf(mode, "lat", "up")
-    val = float(np.nanmax(tilt[tv])) if tv.any() else None
+    val = _val(t, tilt, tv) if tv.any() else None        # ค่าที่ต่อเนื่องพอ (ไม่ใช่ยอดเฟรมเดียว) เหมือนข้อ 1,3,6,7
     if issues:
         return _res(4, False, conf, issues, [min(s[0] for s in spans), max(s[1] for s in spans)], val)
     return _res(4, True, conf, value=val)
@@ -1005,8 +1019,8 @@ def _fmt_time(v, limit):
     return (f"{v:.3f}", f"{limit:.3f}") if a == b else (a, b)
 
 
-def detail_text(r: dict) -> str | None:
-    """ตัวเลขสั้นๆ ให้ผู้เล่นเห็นว่าผิดไปเท่าไร (แสดงในคลิป)"""
+def detail_text_tech(r: dict) -> str | None:
+    """ข้อความเชิงเทคนิค (องศา/เกณฑ์) ไว้จูนและดีบั๊กเท่านั้น — ผู้เล่นไม่ควรเห็น (ใช้ detail_text แทน)"""
     v, i, cid = r.get("value"), " ".join(r.get("issues") or []), r["id"]
     if v is None:
         return None
@@ -1031,6 +1045,65 @@ def detail_text(r: dict) -> str | None:
     if cid == 10 and "เร็ว" in i:
         return "ขึ้นใช้ %s วินาที (ควรอย่างน้อย %s)" % _fmt_time(v, TH["ascent_min_s"])
     return None
+
+# ---- ข้อความที่ผู้เล่นอ่านเข้าใจ (ไม่ใช้องศา) -----------------------------------------------------------
+# ทุกมุมในระบบวัดในแกนของ "ตัวผู้เล่นเอง" ไม่ใช่แกนของภาพ: up = ข้อเท้า→สะโพกตอนยืนตรง, fwd = ส้น→ปลายเท้า,
+# lat = สะโพกซ้าย→ขวา; ข้อศีรษะ/ลำตัวโน้มวัดเป็น "ที่เพิ่มขึ้นจากท่ายืนของคนนั้น" ส่วนหน้าแข้งวัดจากแนวดิ่งของคนนั้น
+# ตัวเลของศาแบบนี้ผู้เล่นเทียบกับร่างกายตัวเองไม่ได้ → แปลงเป็น "ทิศ + มากน้อย + ต้องแก้อีกแค่ไหน" ด้วยคำพูดธรรมดา
+# (ระดับตัดจากสัดส่วนที่เกินเกณฑ์: ≤25% เล็กน้อย, ≤75% พอสมควร, เกินกว่านั้น มาก — เป็นค่าประมาณให้อ่านง่าย ไม่ใช่เกณฑ์ตัดสิน)
+_LEVEL_ADJ = {1: "เกินไปนิดหน่อย", 2: "เกินไปพอสมควร", 3: "เกินไปมาก"}   # "เกินไป…" = เกินเกณฑ์เท่าไร ไม่ใช่บอกว่าท่าผิดน้อย
+_LEVEL_ADV = {1: "อีกนิด", 2: "อีกพอสมควร", 3: "อีกมาก"}
+
+
+def _level(ratio: float) -> int:
+    return 1 if ratio <= 0.25 else (2 if ratio <= 0.75 else 3)
+
+
+def detail_text(r: dict) -> str | None:
+    """บอกผู้เล่นว่า "ผิดทางไหน มากน้อยแค่ไหน ต้องขยับอีกเท่าไร" เป็นคำธรรมดา (แสดงในคลิป) ไม่ใช้องศา"""
+    v, i, cid = r.get("value"), " ".join(r.get("issues") or []), r["id"]
+    if v is None:
+        return None
+
+    def over(limit):                                   # เกินเกณฑ์กี่ส่วน (สำหรับข้อที่ยิ่งมากยิ่งผิด)
+        return _level(max(v - limit, 0.0) / max(abs(limit), 1e-6))
+
+    def under(limit):                                  # ต่ำกว่าเกณฑ์กี่ส่วน (สำหรับเวลาที่ต้องไม่สั้นเกินไป)
+        return _level(max(limit - v, 0.0) / max(abs(limit), 1e-6))
+
+    if cid == 1:
+        k = over(TH["head_down_deg"])
+        return f"ก้มหน้า{_LEVEL_ADJ[k]} → เงยหน้ามองตรงไปข้างหน้า{_LEVEL_ADV[k]}"
+    if cid == 3 and "โน้ม" in i:
+        k = over(TH["torso_lean_deg"])
+        return f"ตัวโน้มไปข้างหน้า{_LEVEL_ADJ[k]} → ยืดอกขึ้น ตั้งตัวให้ตรง{_LEVEL_ADV[k]}"
+    if cid == 4 and "ไม่เท่ากัน" in i:
+        k = over(TH["hip_tilt_m"])
+        return f"สะโพกสองข้างสูงต่ำต่างกัน{_LEVEL_ADJ[k]} → ถ่ายน้ำหนักให้เท่ากันสองข้าง"
+    if cid == 6:
+        k = over(TH["shin_deg"])
+        return f"หน้าแข้งเอียงไปข้างหน้า{_LEVEL_ADJ[k]} → ส่งสะโพกไปข้างหลัง{_LEVEL_ADV[k]}"
+    if cid == 7:
+        k = over(TH["heel_lift_m"])
+        return f"ส้นเท้ายกจากพื้น{_LEVEL_ADJ[k]} → กดส้นเท้าลงให้ติดพื้น"
+    if cid == 8:
+        k = under(TH["descent_min_s"])
+        return f"ลงเร็วไป (ใช้เวลาแค่ {v:.2f} วินาที) → ย่อลงให้ช้าลง{_LEVEL_ADV[k]}"
+    if cid == 9:
+        more = max(v - TH["depth_hip_above_knee_m"], 0.0) * 100
+        return f"ย่อยังไม่ลึกพอ → ย่อลงไปอีกประมาณ {max(more, 1):.0f} ซม."
+    if cid == 10 and "เร็ว" in i:
+        k = under(TH["ascent_min_s"])
+        return f"ลุกเร็วไป (ใช้เวลาแค่ {v:.2f} วินาที) → ดันตัวขึ้นให้ช้าลง{_LEVEL_ADV[k]}"
+    return None
+
+
+def _safe_text(fn, r):
+    """ข้อความเสริมพังต้องไม่ทำให้ event rep หาย (ข้อความหลัก what_wrong/how_to_fix ยังอยู่)"""
+    try:
+        return fn(r)
+    except Exception:                                 # noqa: BLE001
+        return None
 
 
 def _safe_aux(rep, base):
@@ -1063,7 +1136,7 @@ def rep_payload(rep_id: int, rep: Rep, results: list, clip_path: str | None = No
             annotations.append({
                 "check_id": r["id"], "name": r["name"],
                 "start_s": s0, "end_s": s1, "peak_s": peak,
-                "what_wrong": "; ".join(r["issues"]), "detail": detail_text(r),
+                "what_wrong": "; ".join(r["issues"]), "detail": _safe_text(detail_text, r), "detail_tech": _safe_text(detail_text_tech, r),
                 "how_to_fix": tip_for(r),
             })
     return _py({
