@@ -1,0 +1,99 @@
+"""tune_report.py — ช่วยจูนค่า TH จากคลิปที่ติดป้ายแล้ว (อ่านวิธีใช้ใน TUNING.md)
+
+ตั้งชื่อไฟล์คลิป (ในโฟลเดอร์เดียว ถ่ายมุมกล้องเดียวกัน กล้องตั้งนิ่ง):
+    good_<อะไรก็ได้>.mp4        = ท่าถูกทุกข้อ
+    bad<ID>_<อะไรก็ได้>.mp4     = ตั้งใจทำผิดข้อ <ID> (1-10) เช่น bad5_knee_p1.mp4 (เข่าหุบ)
+ใช้: .venv\\Scripts\\python.exe tune_report.py <โฟลเดอร์คลิป> [front|oblique|front_side]
+"""
+import re
+import sys
+from pathlib import Path
+
+import numpy as np
+
+import clip_test as ct
+import squat_criteria as sc
+
+# ข้อ → (ชื่อ key ใน TH, ทิศ: "high" = ค่ามากเกินคือผิด / "low" = ค่าน้อยเกินคือผิด, หน่วย)
+MAP = {
+    1: ("head_down_deg", "high", "องศา"), 2: ("chest_collapse_ratio", "low", "สัดส่วน"),
+    3: ("torso_lean_deg", "high", "องศา"), 4: ("hip_tilt_m", "high", "เมตร"),
+    5: ("knee_ratio_drop", "high", "สัดส่วน"), 6: ("shin_deg", "high", "องศา"),
+    7: ("heel_lift_m", "high", "เมตร"), 8: ("descent_min_s", "low", "วินาที"),
+    9: ("depth_hip_above_knee_m", "high", "เมตร"), 10: ("ascent_min_s", "low", "วินาที"),
+}
+
+
+def collect(folder: Path, mode: str):
+    data = {i: {"good": [], "bad": []} for i in MAP}
+    for f in sorted(folder.glob("*.mp4")):
+        m = re.match(r"(good|bad(\d+))_", f.name, re.I)
+        if not m:
+            print(f"ข้าม {f.name} (ชื่อไม่ขึ้นต้นด้วย good_ หรือ bad<ID>_)")
+            continue
+        out = ct.run(str(f), mode, verbose=False)
+        if not out.get("reps"):
+            print(f"{f.name}: นับรอบไม่ได้ ({out.get('error', 'ไม่มีรอบที่สมบูรณ์')})")
+            continue
+        label = "good" if m.group(1).lower() == "good" else int(m.group(2))
+        for rep in out["reps"]:
+            for c in rep["checks"]:
+                if c["value"] is None or c["ok"] is None:
+                    continue
+                if label == "good":
+                    data[c["id"]]["good"].append(c["value"])
+                elif label == c["id"]:
+                    data[c["id"]]["bad"].append(c["value"])
+        print(f"{f.name}: {len(out['reps'])} รอบ ({'ถูก' if label == 'good' else 'ผิดข้อ ' + str(label)})")
+    return data
+
+
+def best_threshold(good, bad, direction):
+    """เลือกค่าที่ทำให้จัดผิดน้อยสุด (ถ้าเสมอ เลือกค่าที่ false alarm น้อยกว่า)"""
+    vals = sorted(set(good + bad))
+    cands = [(a + b) / 2 for a, b in zip(vals, vals[1:])] or vals
+    best = None
+    for th in cands:
+        if direction == "high":
+            fa = sum(v > th for v in good); miss = sum(v <= th for v in bad)
+        else:
+            fa = sum(v < th for v in good); miss = sum(v >= th for v in bad)
+        score = (fa + miss, fa)
+        if best is None or score < best[0]:
+            best = (score, th, fa, miss)
+    return best[1], best[2], best[3]
+
+
+def main():
+    folder = Path(sys.argv[1])
+    mode = sys.argv[2] if len(sys.argv) > 2 else "oblique"
+    data = collect(folder, mode)
+    print("\n=== สรุปต่อข้อ (ค่า = value ที่ฟังก์ชันเกณฑ์คืนมา) ===")
+    for cid, (key, direction, unit) in MAP.items():
+        g, b = data[cid]["good"], data[cid]["bad"]
+        cur = sc.th_for(mode)[key]
+        print(f"\nข้อ {cid} {sc.NAMES_TH[cid]}  [TH['{key}'] ปัจจุบัน = {cur} {unit}, ผิดเมื่อค่า{'มากกว่า' if direction == 'high' else 'น้อยกว่า'}]")
+        if not g and not b:
+            print("  ไม่มีข้อมูล"); continue
+        fmt = lambda a: f"n={len(a)} min={min(a):.3f} median={np.median(a):.3f} max={max(a):.3f}" if a else "n=0"
+        print(f"  ท่าถูก : {fmt(g)}\n  ท่าผิด : {fmt(b)}")
+        if g:
+            fa = sum((v > cur) if direction == "high" else (v < cur) for v in g)
+            print(f"  ที่ค่าปัจจุบัน: ท่าถูกถูกแจ้งผิด {fa}/{len(g)}", end="")
+            if b:
+                hit = sum((v > cur) if direction == "high" else (v < cur) for v in b)
+                print(f" | จับท่าผิดได้ {hit}/{len(b)}", end="")
+            print()
+        if g and b:
+            th, fa, miss = best_threshold(g, b, direction)
+            print(f"  เสนอ: {th:.3f}  (ที่ค่านี้ แจ้งผิดเกิน {fa}/{len(g)}, จับพลาด {miss}/{len(b)})")
+            sep = (max(g) < min(b)) if direction == "high" else (min(g) > max(b))
+            print("  สองกลุ่ม" + ("แยกกันชัด" if sep else "ซ้อนทับกัน → ข้อนี้วัดแยกยาก ลองลด confidence ของข้อนี้ในมุมกล้องนี้"))
+        elif g:
+            edge = max(g) if direction == "high" else min(g)
+            print(f"  (ยังไม่มีคลิปผิดข้อนี้) ค่าต้องอยู่{'เหนือ' if direction == 'high' else 'ใต้'} {edge:.3f} เป็นอย่างน้อย (ขอบของท่าถูก)")
+    print("\nเสร็จ — แก้ค่าใน TH ของ squat_criteria.py เอง แล้วรัน test_synthetic.py กับ tune_report.py ซ้ำ")
+
+
+if __name__ == "__main__":
+    main()

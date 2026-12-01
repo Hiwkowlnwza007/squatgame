@@ -1,0 +1,67 @@
+"""test_synthetic.py — ทดสอบว่าเกณฑ์ "จับท่าผิดได้" โดยจำลองความผิดลงบนรอบที่ดี (ไม่ใช่คลิปจริง)
+
+ใช้ท่าจากคลิป mixkit_52117 (ท่าดี) แล้วบิดพิกัดใน FrameData ให้เกิดความผิดที่รู้คำตอบ
+ต้องรัน clip_test ได้ก่อน: .venv\\Scripts\\python.exe test_synthetic.py
+"""
+import copy
+import sys
+
+import numpy as np
+
+import clip_test as ct
+import squat_criteria as sc
+
+CLIP = "testclips/mixkit_52117.mp4"
+
+
+def good_rep():
+    raws, fps = ct.extract_raws(CLIP)
+    base = sc.calibrate_offline([r for r in raws if r is not None], "oblique")
+    tr = sc.RepTracker()
+    for i, r in enumerate(raws):
+        fd = sc.to_player(r, base) if r is not None and sc.core_visible(r.vis) else None
+        rep = tr.update(fd, i / fps)
+        if rep is not None:
+            return rep, base
+    raise RuntimeError("ไม่เจอรอบที่นับได้")
+
+
+def mutate(rep, fn):
+    r2 = copy.deepcopy(rep)
+    P, vis, t, rel = r2.arrays()
+    n = len(r2.frames)
+    ib = int(np.nanargmin(rel))
+    for k, f in enumerate(r2.frames):
+        w = max(0.0, 1.0 - abs(k - ib) / max(n / 2, 1))       # น้ำหนักสูงสุดที่จุดต่ำสุด
+        fn(f.P, w)
+    return r2
+
+
+def main():
+    rep, base = good_rep()
+    cases = {
+        "ท่าดี (ควรไม่มีข้อผิดนอกจากจังหวะลงของคลิปนี้)": (None, []),
+        "เข่าสองข้างหุบเข้า 0.20 m (ข้างละ)": (lambda P, w: (P[sc.L_KNEE].__setitem__(0, P[sc.L_KNEE][0] + 0.20 * w),
+                                                   P[sc.R_KNEE].__setitem__(0, P[sc.R_KNEE][0] - 0.20 * w)), [5]),
+        "ย่อตื้น (สะโพกยกขึ้น 0.20 m)": (lambda P, w: [P[i].__setitem__(1, P[i][1] + 0.20 * w)
+                                                     for i in (sc.L_HIP, sc.R_HIP, sc.L_SH, sc.R_SH, sc.NOSE, sc.L_EAR, sc.R_EAR)], [9]),
+        "ลำตัวโน้มหน้าเพิ่ม ~45°": (lambda P, w: [P[i].__setitem__(2, P[i][2] + 0.55 * w)
+                                                  for i in (sc.L_SH, sc.R_SH)], [3]),
+        "ส้นเท้าซ้ายยก 0.15 m": (lambda P, w: [P[sc.L_HEEL].__setitem__(1, P[sc.L_HEEL][1] + 0.15 * w)], [7]),
+        "สะโพกขวาตก 0.10 m": (lambda P, w: P[sc.R_HIP].__setitem__(1, P[sc.R_HIP][1] - 0.10 * w), [4]),
+    }
+    ok_all = True
+    for name, (fn, expect) in cases.items():
+        r = rep if fn is None else mutate(rep, fn)
+        res = sc.evaluate_rep(r, base, "oblique")
+        failed = sorted(x["id"] for x in res if x["ok"] is False and x["confidence"] != "low")
+        extra = [i for i in failed if i not in expect and i != 8]     # ข้อ 8 ติดอยู่แล้วจากจังหวะของคลิป
+        miss = [i for i in expect if i not in failed]
+        status = "PASS" if not extra and not miss else "FAIL"
+        ok_all &= status == "PASS"
+        print(f"[{status}] {name}: ผิดที่ข้อ {failed}  คาดหวัง {expect}  ขาด {miss}  เกิน {extra}")
+    sys.exit(0 if ok_all else 1)
+
+
+if __name__ == "__main__":
+    main()
