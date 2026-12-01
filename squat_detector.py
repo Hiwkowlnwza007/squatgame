@@ -160,6 +160,7 @@ class App:
         self.state = "MENU"
         self.state_t = 0.0
         self.last_rep = None
+        self.active_checks = None                      # None = ตรวจครบ 10 ข้อ; รายการเลขข้อ = โหมดสอน (เกมสั่งทาง set_checks/tutorial_step)
         self.live = {}
         self.lost_since = None
         self.fast_resume = False
@@ -288,9 +289,46 @@ class App:
         self.state_t = t                              # สั่งซ้ำตอนอยู่ PREP ก็เริ่มนับเวลาเตรียมตัวใหม่
 
     # ----- คำสั่งจากเกม (Unity → Python ทาง UDP --cmd-port) -----
-    def command(self, cmd: str, t: float):
-        """start / pause / resume / next_turn / recalibrate / quit — ทำได้เฉพาะสถานะที่สมเหตุสมผล ไม่งั้นไม่ทำอะไร"""
+    def tutorial_command(self, cmd: str, args: dict, t: float) -> bool:
+        """โหมดสอน: get_tutorial / tutorial_step(step) / set_checks(ids) / all_checks — คืน True ถ้าทำสำเร็จ"""
+        if cmd == "get_tutorial":
+            self.out.emit({"type": "tutorial_steps", "steps": sc.tutorial_steps(), "t": round(t, 3)})
+            return True
+        if cmd == "all_checks":
+            self.active_checks = None
+            self.out.emit({"type": "checks_set", "check_ids": list(range(1, 11)), "t": round(t, 3)})
+            return True
+        if cmd == "tutorial_step":
+            steps = sc.tutorial_steps()
+            try:
+                n = int(args.get("step"))
+            except (TypeError, ValueError):
+                n = 0
+            if not 1 <= n <= len(steps):
+                return False
+            self.active_checks = steps[n - 1]["check_ids"]
+            self.out.emit({"type": "tutorial_step", **steps[n - 1], "t": round(t, 3)})
+            return True
+        if cmd == "set_checks":
+            ids = sc.normalize_check_ids(args.get("ids"))
+            if ids is None:
+                return False
+            self.active_checks = ids
+            self.out.emit({"type": "checks_set", "check_ids": ids, "t": round(t, 3)})
+            return True
+        return False
+
+    def command(self, cmd: str, t: float, args: dict | None = None):
+        """start / pause / resume / next_turn / recalibrate / quit — ทำได้เฉพาะสถานะที่สมเหตุสมผล ไม่งั้นไม่ทำอะไร
+        บวกคำสั่งโหมดสอน (ARG_COMMANDS) ที่ใช้ได้ทุกสถานะ"""
         st = self.state
+        if cmd in ARG_COMMANDS:
+            if self.tutorial_command(cmd, args or {}, t):
+                self.out.emit({"type": "command_ok", "cmd": cmd, "t": round(t, 3)})
+            else:
+                self.out.emit({"type": "command_ignored", "cmd": cmd, "state": st, "t": round(t, 3),
+                               "reason": "พารามิเตอร์ไม่ถูกต้อง (ต้องมี step 1-10 หรือ ids ที่เป็นเลข 1-10)"})
+            return
         if cmd == "start" and st == "MENU":
             self.start_game(t)
         elif cmd == "pause" and st in ("PLAY", "LOST"):
@@ -395,8 +433,12 @@ class App:
         if rep is None:
             return
         results = sc.evaluate_rep(rep, self.base, self.mode)
+        active = self.active_checks
+        if active is not None:                          # โหมดสอน: นับเฉพาะข้อที่เกมเลือก (ข้อที่เหลือไม่โทษ ไม่เข้าคลิป)
+            results = [r for r in results if r["id"] in active]
         payload = sc.rep_payload(self.tracker.rep_count, rep, results, base=self.base)
         payload["type"] = "rep"
+        payload["active_checks"] = list(active) if active is not None else None
         path = None
         if self.recorder is not None:
             rid = payload["rep_id"]
@@ -529,6 +571,8 @@ def pct(a, p):
 
 
 COMMANDS = ("start", "pause", "resume", "next_turn", "recalibrate", "quit")
+# คำสั่งที่มีพารามิเตอร์ (ส่งเป็น JSON เท่านั้น เช่น {"cmd": "tutorial_step", "step": 2}) — ใช้ได้ทุกสถานะ
+ARG_COMMANDS = ("get_tutorial", "tutorial_step", "set_checks", "all_checks")
 
 
 def open_cmd_socket(port: int):
@@ -555,12 +599,17 @@ def read_commands(sock) -> list:
         except (BlockingIOError, ConnectionResetError, OSError):
             break
         text = data.decode("utf-8", "replace").strip()
+        args = {}
         try:
-            cmd = json.loads(text).get("cmd", "")
+            obj = json.loads(text)
+            cmd = obj.get("cmd", "")
+            args = {k: v for k, v in obj.items() if k != "cmd"}
         except (ValueError, AttributeError):
             cmd = text
         if cmd in COMMANDS:
             out.append(cmd)
+        elif cmd in ARG_COMMANDS:
+            out.append((cmd, args))                # คำสั่งที่มีพารามิเตอร์ → คืนเป็น (ชื่อ, dict)
     return out
 
 
@@ -647,7 +696,10 @@ def main(argv=None, source=None):
                 cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
             while not app.quit:
                 for cmd in read_commands(cmd_sock):
-                    app.command(cmd, app.last_t)
+                    if isinstance(cmd, tuple):
+                        app.command(cmd[0], app.last_t, cmd[1])
+                    else:
+                        app.command(cmd, app.last_t)
                 if app.quit:
                     break
                 status, frame, t, t_grab = src.read()

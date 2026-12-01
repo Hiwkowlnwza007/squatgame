@@ -493,6 +493,44 @@ def main():
     card = tm.coach_card()
     ok &= check("Coach card ข้อ 10 ผิดเพราะสะโพกขึ้นก่อน → tip พูดเรื่องสะโพก", card and "สะโพก" in card["how_to_fix"], str(card))
 
+    # 17) โหมดสอน (tutorial): เกมเลือกได้ว่าตรวจข้อไหน (1 → 1,2 → 1,2,3 ...)
+    steps = sc.tutorial_steps()
+    ok &= check("tutorial_steps: 10 ขั้น ขั้น N ตรวจข้อ 1..N สะสม และมีข้อความครบ",
+                len(steps) == 10 and all(st["check_ids"] == list(range(1, st["step"] + 1)) and st["goal"] and st["how_to"]
+                                         and st["name"] for st in steps))
+    ok &= check("normalize_check_ids: รับเลข 1-10, ปฏิเสธค่าแปลก/ว่าง",
+                sc.normalize_check_ids([3, 1, 1]) == [1, 3] and sc.normalize_check_ids([0]) is None
+                and sc.normalize_check_ids([11]) is None and sc.normalize_check_ids([]) is None
+                and sc.normalize_check_ids("x") is None and sc.normalize_check_ids(None) is None)
+    with tempfile.TemporaryDirectory() as tmp:
+        app = make_app(tmp)
+        app.command("tutorial_step", 1.0, {"step": 2})
+        ev = [e for e in app.out.log if e["type"] == "tutorial_step"]
+        ok &= check("tutorial_step 2 → active_checks=[1,2] และส่ง event tutorial_step พร้อมข้อความ",
+                    app.active_checks == [1, 2] and len(ev) == 1 and ev[0]["check_ids"] == [1, 2] and ev[0]["goal"], str(ev))
+        app.command("tutorial_step", 1.1, {"step": 99})
+        app.command("set_checks", 1.2, {"ids": ["x"]})
+        bad = [e for e in app.out.log if e["type"] == "command_ignored"]
+        ok &= check("พารามิเตอร์ผิด → command_ignored และ active_checks ไม่เปลี่ยน", len(bad) == 2 and app.active_checks == [1, 2], str(bad))
+        app.command("set_checks", 1.3, {"ids": [5, 3]})
+        ok &= check("set_checks [5,3] → [3,5]", app.active_checks == [3, 5])
+        app.command("get_tutorial", 1.4)
+        ev = [e for e in app.out.log if e["type"] == "tutorial_steps"]
+        ok &= check("get_tutorial ส่งครบ 10 ขั้น", len(ev) == 1 and len(ev[0]["steps"]) == 10)
+        app.command("all_checks", 1.5)
+        ok &= check("all_checks → กลับไปตรวจครบ (None)", app.active_checks is None)
+        json.dumps(list(app.out.log), ensure_ascii=False, allow_nan=False)
+    s2 = sd.open_cmd_socket(0)
+    srv2 = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); srv2.bind(("127.0.0.1", 0)); srv2.setblocking(False)
+    tx2 = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    tx2.sendto(b'{"cmd": "tutorial_step", "step": 3}', srv2.getsockname()); tx2.sendto(b"tutorial_step", srv2.getsockname())
+    tx2.sendto(b'{"cmd": "pause"}', srv2.getsockname())
+    import time as _t; _t.sleep(0.05)
+    got = sd.read_commands(srv2)
+    ok &= check("อ่านคำสั่งมีพารามิเตอร์ทาง UDP ได้ (JSON) ส่วนข้อความเปล่าที่ต้องมี step ก็ถูกส่งต่อให้ตรวจเอง",
+                got[0] == ("tutorial_step", {"step": 3}) and got[-1] == "pause", str(got))
+    srv2.close(); tx2.close()
+
     print("\nผลรวม:", "ผ่านทั้งหมด" if ok else "มีข้อไม่ผ่าน")
     sys.exit(0 if ok else 1)
 
