@@ -186,3 +186,6 @@
 - `test_live_sim.py` เปลี่ยนคลิปตั้งต้นเป็น `testclips/mendeley/subject_003_squat_good_front.mp4` (ไม่พึ่ง highlight_set) ถ้าไม่มีคลิปจะบอกให้รัน `fetch_dataset.py`; รันแล้วผ่าน 6/6
 - `README.md` เขียนใหม่: ส่วนเริ่มต้นสำหรับ Unity (รันยังไง รับ event อะไร อ่าน `clips/index.json`) + แผนที่ทุกไฟล์
 - **ลบ `old_versions/` และ `squat.mp4` ตามที่สั่งแล้ว** (ข้อความเก่าใน PROGRESS ที่อ้าง squat.mp4 เป็นประวัติการทดสอบ คลิปไม่มีแล้ว); เก็บ `gemini.py` ไว้และอัปขึ้นตามเดิม
+
+### ข้อ O — วิธีเทสสำหรับเพื่อน Unity ✅
+- เพิ่ม `udp_listen.py` (ตัวรับ event แทนเกม) และหัวข้อ "เทสโดยไม่ต้องมีกล้อง" ใน `README.md`; ลองรันจริง: listener รับ calibrated/rep/turn_end ได้ครบ และได้คลิป + index.json (clip Mendeley bad_front: 5 รอบ ตัดสิน BAD ทั้งหมด — ใช้ดูว่าระบบทำงาน ไม่ใช่ความแม่น)
