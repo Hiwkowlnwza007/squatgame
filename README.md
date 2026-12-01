@@ -88,7 +88,15 @@
 py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
+โมเดลอยู่ใน repo แล้ว (`pose_landmarker_lite.task`) ถ้าหาย โหลดใหม่ได้ที่
+https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task
+
 (ต้องใช้ Python 3.12 — 3.13 ใช้กับ mediapipe ไม่ได้ ใน PowerShell อย่าพิมพ์ `python` เฉยๆ)
 
 ## ข้อมูล/ลิขสิทธิ์
 คลิปทดสอบจากชุดข้อมูล Mendeley (CC BY 4.0) — ดู `testclips/mendeley/ATTRIBUTION.md`
+
+## ข้อควรระวัง (เดิมจาก README ของทีม — ยังเป็นจริง)
+เป็นต้นแบบที่ใช้กล้อง RGB ตัวเดียว ยังไม่ผ่านการยืนยันความแม่น ไม่ใช่การวินิจฉัยทางกายภาพ/ชีวกลศาสตร์
+และไม่ใช่การประเมินเทคนิคสควอชแบบสมบูรณ์ ค่าเกณฑ์ต้องประเมินด้วยคลิปที่ผู้รู้ติดป้ายจากหลายคนก่อนอ้างผลใดๆ
+เอกสาร Python video-mode API: https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker/python
