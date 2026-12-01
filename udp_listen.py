@@ -9,6 +9,10 @@ import socket
 import sys
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 5005
+try:
+    sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)   # พิมพ์ทันทีทุกบรรทัด และไทยไม่เพี้ยน
+except Exception:
+    pass
 
 
 def main():

@@ -42,7 +42,7 @@
 
 ### เทสโดยไม่ต้องมีกล้อง/ไม่ต้องเปิด Unity (ทำตามลำดับ)
 1. ติดตั้งตามหัวข้อ "ติดตั้ง" ด้านล่าง แล้ว `git checkout mediapipe`
-2. ได้คลิปทดสอบ 2 ทาง: (ก) คลิป Mixkit มีใน repo แล้วที่ `testclips/mixkit_52116.mp4` (ใช้เช็คการนับ/ส่ง event ได้ แต่ไม่ใช่กล้องตั้งนิ่ง) หรือ (ข) ดึงชุดข้อมูลสควอช: `.venv\Scripts\python.exe fetch_dataset.py 3` (โหลดราว 1–2 นาที ได้ใน `testclips\mendeley\`)
+2. ได้คลิปทดสอบ 2 ทาง: (ก) คลิป Mixkit มีใน repo แล้วที่ `testclips/mixkit_52117.mp4` (เป็นท่าถูก ใช้เช็คการนับ/ส่ง event ได้ ไม่มีคลิปผิด และไม่ใช่กล้องตั้งนิ่ง; `mixkit_52082` ใช้ไม่ได้ เห็นตัวไม่พอหา baseline) หรือ (ข) ดึงชุดข้อมูลสควอช: `.venv\Scripts\python.exe fetch_dataset.py 3` (โหลดราว 1–2 นาที ได้ใน `testclips\mendeley\`)
 3. **หน้าต่างที่ 1** (ตัวรับแทนเกม): `.venv\Scripts\python.exe udp_listen.py 5005`
 4. **หน้าต่างที่ 2** (ตัวตรวจท่า เล่นคลิปแทนกล้อง):
    `.venv\Scripts\python.exe squat_detector.py --source testclips\mendeley\subject_003_squat_bad_front.mp4 --auto-baseline --headless --quiet --udp 127.0.0.1:5005`

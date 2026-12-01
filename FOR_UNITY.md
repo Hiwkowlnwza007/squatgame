@@ -35,10 +35,10 @@ py -3.12 -m venv .venv
 .venv\Scripts\python.exe udp_listen.py 5005
 
 # หน้าต่าง 2: เล่นคลิปแทนกล้อง (ใช้คลิป Mixkit ที่มีใน repo ได้เลย)
-.venv\Scripts\python.exe squat_detector.py --source testclips\mixkit_52116.mp4 --auto-baseline --headless --quiet --udp 127.0.0.1:5005
+.venv\Scripts\python.exe squat_detector.py --source testclips\mixkit_52117.mp4 --auto-baseline --headless --quiet --udp 127.0.0.1:5005
 ```
-หน้าต่าง 1 จะพิมพ์ `REP #n correct=… ข้อที่ผิด=[…]` · คลิปที่ผิดอยู่ใน `clips\` + `clips\index.json`
-(อยากได้คลิปมากกว่านี้: `fetch_dataset.py 3`) · รายละเอียดเต็มดู `README.md`
+หน้าต่าง 1 จะพิมพ์ `REP #n correct=… ` (คลิป Mixkit เป็นท่าถูก จึง**ไม่มีคลิปผิด** ใช้เช็คว่า event มาถึงเท่านั้น)
+**อยากเห็นรอบผิด + คลิปสโลว์:** `.venv\Scripts\python.exe fetch_dataset.py 3` แล้วใช้ `--source testclips\mendeley\subject_003_squat_bad_front.mp4` → คลิปอยู่ใน `clips\` + `clips\index.json` · รายละเอียดเต็มดู `README.md`
 
 ## ที่ต้องคุยกัน
 - UDP พอไหม หรืออยากได้ **WebSocket**
