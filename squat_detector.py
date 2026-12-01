@@ -1,198 +1,529 @@
-"""Front-view squat prototype (2D webcam only, NOT stereo depth).
+"""squat_detector.py — โปรแกรมหลัก: ตรวจท่าสควอชจากกล้องตัวเดียว ส่งผลให้เกม และตัดคลิปช่วงที่ผิด
 
-C: calibrate while standing still; Q: quit.
-Requires mediapipe Tasks model: pose_landmarker_lite.task in same folder.
+ลำดับ: MENU (ยกมือชี้ค้าง/กางแขน) → PREP → CALIBRATE → PLAY → TURN_END → PLAY ...
+         (พัก PAUSED ด้วยท่ายกสองมือเหนือหัว / ตรวจจับตัวไม่ได้ LOST หยุดเกมและเตือน ไม่หักเลือด)
+
+รัน:
+  กล้องสด : .venv\\Scripts\\python.exe squat_detector.py --source 0 --mode oblique --udp 127.0.0.1:5005
+  ทดสอบคลิป: .venv\\Scripts\\python.exe squat_detector.py --source testclips/mendeley/subject_003_squat_good_front.mp4 --auto-baseline --headless
+ปุ่มลัดตอนพัฒนา: Q ออก, C Calibrate ใหม่, S เริ่มเลย, SPACE พัก/เล่นต่อ
+
+ผลที่ส่งเกม: JSON 1 บรรทัดต่อ 1 event ทาง stdout (และ UDP ถ้าใส่ --udp) — ดูรูปแบบใน PROTOCOL.md
 """
+from __future__ import annotations
+
+import argparse
 import json
+import socket
+import threading
 import time
+from collections import deque
 from pathlib import Path
 
 import cv2
 import mediapipe as mp
 import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+import body_control as bc
+import clip_recorder as cr
+import session as ss
+import squat_criteria as sc
+from sources import CameraSource, FileSource, SimLiveSource
 
 MODEL_PATH = Path(__file__).with_name("pose_landmarker_lite.task")
-CAMERA_INDEX = 0
-
-# Starting values for DEMO only. Tune with labeled videos and expert review.
-DOWN_LEVEL = 0.80       # hip-ankle vertical distance / standing value
-UP_LEVEL = 0.93
-KNEE_DROP = 0.15        # how much knee/ankle gap ratio decreases from standing
-MIN_BAD_FRAMES = 3
-MIN_DOWN_FRAMES = 3
-
-# MediaPipe IDs
-LEFT_HIP, RIGHT_HIP = 23, 24
-LEFT_KNEE, RIGHT_KNEE = 25, 26
-LEFT_ANKLE, RIGHT_ANKLE = 27, 28
-JOINTS = (LEFT_HIP, RIGHT_HIP, LEFT_KNEE, RIGHT_KNEE,
-          LEFT_ANKLE, RIGHT_ANKLE)
+CAM_WIDTH, CAM_HEIGHT, CAM_FPS = 1280, 720, 30   # ความละเอียดกล้อง (ลดได้ถ้าเครื่องช้า)
+DETECT_WIDTH = 640           # ย่อภาพก่อนส่งให้โมเดล (ค่าตั้งต้น)
+PREP_S = 3.0                 # เวลาให้เข้าท่าเตรียมก่อนเริ่ม Calibrate
+LOST_RESUME_S = 0.35         # เห็นตัวครบต่อเนื่องกี่วินาทีถึงเล่นต่อหลัง LOST
+TURN_END_S = 8.0             # แสดง Coach card กี่วินาทีก่อนเริ่มเทิร์นใหม่อัตโนมัติ
+WINDOW = "Form Quest"
+FONT_PATHS = cr.FONT_PATHS
 
 
-def measure(points):
-    """Return 2D squat metrics, or None if landmarks are missing/occluded."""
-    if any((getattr(points[i], "visibility", 1.0) < 0.6 or
-            getattr(points[i], "presence", 1.0) < 0.6 or
-            not (0 <= points[i].x <= 1 and 0 <= points[i].y <= 1))
-           for i in JOINTS):
-        return None
+# ---------------------------------------------------------------------------
+# ส่ง event ให้เกม
+# ---------------------------------------------------------------------------
+class Emitter:
+    def __init__(self, udp: str | None = None, quiet: bool = False):
+        self.quiet, self.lock = quiet, threading.Lock()
+        self.addr, self.sock = None, None
+        if udp:
+            host, port = udp.rsplit(":", 1)
+            self.addr, self.sock = (host, int(port)), socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.log: deque = deque(maxlen=1000)     # เก็บล่าสุดไว้ให้ทดสอบ (จำกัดขนาด กันหน่วยความจำโต)
 
-    hip_y = (points[LEFT_HIP].y + points[RIGHT_HIP].y) / 2
-    ankle_y = (points[LEFT_ANKLE].y + points[RIGHT_ANKLE].y) / 2
-    hip_height = ankle_y - hip_y
-
-    ankle_gap = abs(points[LEFT_ANKLE].x - points[RIGHT_ANKLE].x)
-    knee_gap = abs(points[LEFT_KNEE].x - points[RIGHT_KNEE].x)
-    if hip_height <= 0.03 or ankle_gap < 0.04:
-        return None
-
-    return hip_height, knee_gap / ankle_gap
-
-
-def draw_skeleton(frame, points):
-    h, w = frame.shape[:2]
-    links = ((23, 25), (25, 27), (24, 26), (26, 28), (23, 24))
-    for i, j in links:
-        a = (int(points[i].x * w), int(points[i].y * h))
-        b = (int(points[j].x * w), int(points[j].y * h))
-        cv2.line(frame, a, b, (80, 220, 80), 2)
-    for i in JOINTS:
-        p = (int(points[i].x * w), int(points[i].y * h))
-        cv2.circle(frame, p, 6, (0, 180, 255), -1)
+    def emit(self, ev: dict, stdout: bool = True):
+        line = json.dumps(ev, ensure_ascii=False)
+        with self.lock:
+            if stdout and not self.quiet:
+                print(line, flush=True)
+            if self.sock:
+                try:
+                    self.sock.sendto(line.encode("utf-8"), self.addr)
+                except OSError:
+                    pass
+            if ev.get("type") != "pointer":
+                self.log.append(ev)
 
 
-def main():
+# ---------------------------------------------------------------------------
+# วาดข้อความไทย (แคชบิตแมปไว้ ไม่ต้องเรนเดอร์ใหม่ทุกเฟรม)
+# ---------------------------------------------------------------------------
+class ThaiText:
+    def __init__(self):
+        self.cache, self.fonts = {}, {}
+
+    def _font(self, size):
+        if size not in self.fonts:
+            for p in FONT_PATHS:
+                if Path(p).exists():
+                    self.fonts[size] = ImageFont.truetype(p, size)
+                    break
+            else:
+                self.fonts[size] = ImageFont.load_default()
+        return self.fonts[size]
+
+    def draw(self, img, text, org, size=26, color=(255, 255, 255)):
+        key = (text, size, color)
+        if key not in self.cache:
+            f = self._font(size)
+            w, h = int(f.getlength(text)) + 4, int(size * 1.5)
+            m = Image.new("L", (w, h), 0)
+            cr.draw_thai(ImageDraw.Draw(m), (2, 0), text, f, 255)
+            self.cache[key] = (np.asarray(m, np.float32)[..., None] / 255.0, np.array(color[::-1], np.float32))
+            if len(self.cache) > 400:
+                self.cache.pop(next(iter(self.cache)))
+        a, col = self.cache[key]
+        x, y = int(org[0]), int(org[1])
+        h, w = a.shape[:2]
+        x0, y0, x1, y1 = max(x, 0), max(y, 0), min(x + w, img.shape[1]), min(y + h, img.shape[0])
+        if x0 >= x1 or y0 >= y1:
+            return
+        sub = a[y0 - y:y1 - y, x0 - x:x1 - x]
+        roi = img[y0:y1, x0:x1].astype(np.float32)
+        img[y0:y1, x0:x1] = (roi * (1 - sub) + col * sub).astype(np.uint8)
+
+
+def wrap(text, font_size, max_w, tt: ThaiText):
+    f = tt._font(font_size)
+    return cr._wrap(text, f, max_w)
+
+
+# ---------------------------------------------------------------------------
+# แอป
+# ---------------------------------------------------------------------------
+class App:
+    def __init__(self, args):
+        self.args = args
+        self.mode = args.mode
+        self.out = Emitter(args.udp, args.quiet)
+        self.tt = ThaiText()
+        self.control = bc.BodyControl()
+        self.menu = bc.Menu([bc.Button("START", "เริ่มเล่น", 0.30, 0.38, 0.40, 0.14),
+                             bc.Button("QUIT", "ออก", 0.30, 0.60, 0.40, 0.14)])
+        self.pause_menu = bc.Menu([bc.Button("RESUME", "เล่นต่อ", 0.30, 0.38, 0.40, 0.14),
+                                   bc.Button("QUIT", "ออก", 0.30, 0.60, 0.40, 0.14)])
+        self.next_menu = bc.Menu([bc.Button("NEXT", "เทิร์นต่อไป", 0.30, 0.74, 0.40, 0.13)])
+        self.ring = cr.FrameRing()
+        self.recorder = None if args.no_clips else cr.ClipRecorder(self.ring, args.clips_dir)
+        self.calib = sc.Calibrator(self.mode)
+        self.tracker = sc.RepTracker()
+        self.turns = ss.TurnManager()
+        self.base: sc.Baseline | None = None
+        self.state = "MENU"
+        self.state_t = 0.0
+        self.last_rep = None
+        self.live = {}
+        self.lost_since = None
+        self.fast_resume = False
+        self.camera_lost = False
+        self.camera_outages = 0
+        self.last_t = 0.0
+        self.turn_end_ev = None
+        self.fps = 30.0
+        self.proc_ms: deque = deque(maxlen=3000)         # จำกัดขนาด กันหน่วยความจำโตตอนเล่นนาน
+        self.recent_ms: deque = deque(maxlen=30)
+        self.rep_latency_ms: deque = deque(maxlen=500)
+        self.quit = False
+        self.clip_index: list[dict] = []
+        self.index_lock = threading.Lock()
+
+    def _write_index(self, rep_id, path, dur, annotations):
+        """clips/index.json = รายการคลิปทั้งเซสชัน ให้เกมอ่านตอนจบเกม (กันพลาด UDP/เกมเปิดทีหลัง)"""
+        if not path:
+            return
+        with self.index_lock:
+            self.clip_index = [c for c in self.clip_index if c["rep_id"] != rep_id]
+            self.clip_index.append({"rep_id": rep_id, "path": path, "duration_s": dur, "annotations": annotations})
+            self.clip_index.sort(key=lambda c: c["rep_id"])
+            Path(self.args.clips_dir).mkdir(parents=True, exist_ok=True)
+            (Path(self.args.clips_dir) / "index.json").write_text(
+                json.dumps(self.clip_index, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    def on_camera_lost(self):
+        """กล้องหลุด/ไม่มีภาพ: เล่นต่อไม่ได้ → หยุดเกม (ไม่หักเลือด) รอภาพกลับมา"""
+        if self.camera_lost:
+            return
+        self.camera_lost = True
+        self.camera_outages += 1
+        self.out.emit({"type": "camera_lost", "t": round(self.last_t, 3), "note": "หยุดเกม ไม่หักเลือด"})
+        self.tracker.reset()
+        if self.state == "PLAY":
+            self.set_state("LOST", self.last_t)
+
+    def on_camera_back(self, t):
+        self.camera_lost = False
+        self.lost_since = None
+        self.fast_resume = True          # หลุดเพราะกล้อง (ไม่ใช่ตรวจจับตัวไม่ได้): เห็นตัวเมื่อไรเล่นต่อทันที ไม่ต้องรอ
+        self.tracker.reset()
+        self.out.emit({"type": "camera_ok", "t": round(t, 3)})
+
+    # ----- สถานะ -----
+    def set_state(self, s, t):
+        if s != self.state:
+            self.state, self.state_t = s, t
+            self.out.emit({"type": "state", "state": s, "t": round(t, 3)})
+
+    def start_game(self, t):
+        self.set_state("PREP", t)
+
+    def begin_play(self, t):
+        self.tracker.reset()
+        self.last_rep = None
+        self.set_state("PLAY", t)
+
+    # ----- ต่อเฟรม -----
+    def step(self, frame, raw: sc.RawFrame | None, t: float, t_grab: float):
+        h, w = frame.shape[:2]
+        aspect = w / h
+        valid = raw is not None and sc.core_visible(raw.vis)
+        ctrl = self.control.update(None if raw is None else raw.lm, None if raw is None else raw.vis, t, aspect)
+        gesture = ctrl["gesture"]
+        if self.state in ("MENU", "PAUSED", "TURN_END") and (self.out.sock):
+            self.out.emit({"type": "pointer", **ctrl["pointer"], "t": round(t, 3)}, stdout=False)
+        if gesture:
+            self.out.emit({"type": "gesture", "name": gesture, "t": round(t, 3)})
+
+        st = self.state
+        if st == "MENU":
+            clicked = self.menu.update(ctrl["pointer"], t)
+            if clicked == "START" or gesture == "start":
+                self.start_game(t)
+            elif clicked == "QUIT":
+                self.quit = True
+        elif st == "PREP":
+            if t - self.state_t >= PREP_S:
+                self.calib.reset()
+                self.set_state("CALIBRATE", t)
+        elif st == "CALIBRATE":
+            base = self.calib.add(raw if valid else None)
+            if base is not None:
+                self.base = base
+                self.out.emit({"type": "calibrated", "fwd_known": base.fwd_known, "mode": self.mode,
+                               "hip_height_m": round(base.hip_h, 3)})
+                self.begin_play(t)
+        elif st == "PLAY":
+            self._play(raw, valid, gesture, t, t_grab)
+        elif st == "LOST":
+            if valid:
+                if self.lost_since is None:
+                    self.lost_since = t
+                if self.fast_resume or t - self.lost_since >= LOST_RESUME_S:
+                    self.lost_since, self.fast_resume = None, False
+                    self.begin_play(t)
+            else:
+                self.lost_since = None
+        elif st == "PAUSED":
+            clicked = self.pause_menu.update(ctrl["pointer"], t)
+            if clicked == "RESUME" or gesture == "start":
+                self.begin_play(t)
+            elif clicked == "QUIT":
+                self.quit = True
+        elif st == "TURN_END":
+            clicked = self.next_menu.update(ctrl["pointer"], t)
+            if clicked == "NEXT" or gesture == "start" or t - self.state_t >= TURN_END_S:
+                self.turns.new_turn()
+                self.begin_play(t)
+        return ctrl
+
+    def _play(self, raw, valid, gesture, t, t_grab):
+        if gesture == "pause":
+            self.set_state("PAUSED", t)
+            return
+        self.ring.add(t, self._frame_for_ring, None if raw is None else raw.lm, None if raw is None else raw.vis)
+        fd = sc.to_player(raw, self.base) if valid else None
+        self.live = sc.live_flags(fd, self.base, self.mode) if fd is not None else {}
+        phase_before = self.tracker.phase
+        rep = self.tracker.update(fd, t)
+        if phase_before == "READY" and self.tracker.phase == "DOWN":      # เริ่มย่อ → บอกเกมทันที
+            self.out.emit({"type": "rep_start", "t": round(t, 3)})
+        if self.tracker.tracking_lost:
+            self.lost_since = None
+            self.out.emit({"type": "tracking_lost", "t": round(t, 3), "note": "หยุดเกม ไม่หักเลือด"})
+            self.set_state("LOST", t)
+            return
+        if rep is None:
+            return
+        results = sc.evaluate_rep(rep, self.base, self.mode)
+        payload = sc.rep_payload(self.tracker.rep_count, rep, results, base=self.base)
+        payload["type"] = "rep"
+        path = None
+        if self.recorder is not None:
+            rid = payload["rep_id"]
+
+            ann = payload["annotations"]
+
+            def done(p, dur, rid=rid, ann=ann):
+                self.out.emit({"type": "clip_ready", "rep_id": rid, "path": p, "duration_s": dur})
+                self._write_index(rid, p, dur, ann)
+            path = self.recorder.save_async(rid, payload["annotations"], self.fps, on_done=done)
+        payload["clip"] = path
+        payload["clip_status"] = "pending" if path else "none"
+        lat = (time.monotonic() - t_grab) * 1000
+        payload["latency_ms"] = round(lat, 1)
+        self.rep_latency_ms.append(lat)
+        self.last_rep = payload
+        self.out.emit(payload)
+        ev = self.turns.on_rep(payload)
+        if ev:
+            self.turn_end_ev = ev
+            self.out.emit(ev)
+            self.set_state("TURN_END", t)
+
+    # ----- วาด -----
+    def draw(self, frame, raw, ctrl, t):
+        disp = cv2.flip(frame, 1)                       # แสดงเหมือนกระจก
+        h, w = disp.shape[:2]
+        lm = None
+        if raw is not None and raw.lm is not None:
+            lm = raw.lm.copy()
+            lm[:, 0] = 1.0 - lm[:, 0]
+        red = {i for ids in self.live.values() for i in ids}
+        cr.draw_skeleton(disp, lm, None if raw is None else raw.vis, red)
+        T, st = self.tt.draw, self.state
+        panel = disp.copy()
+        cv2.rectangle(panel, (0, 0), (w, 92), (0, 0, 0), -1)
+        cv2.addWeighted(panel, 0.55, disp, 0.45, 0, disp)
+        if st == "MENU":
+            T(disp, "Form Quest", (16, 8), 34)
+            T(disp, "ยกมือชี้ปุ่มค้าง 1 วินาที หรือกางแขน (T) ค้างเพื่อเริ่ม", (16, 52), 24, (0, 255, 255))
+            self._draw_menu(disp, self.menu)
+        elif st == "PREP":
+            left = max(0, PREP_S - (t - self.state_t))
+            T(disp, f"ยืนท่าเตรียมสควอช เท้าห่างประมาณช่วงไหล่ และเห็นทั้งตัว ({left:.0f})", (16, 20), 28, (0, 255, 255))
+        elif st == "CALIBRATE":
+            T(disp, f"กำลัง Calibrate: {self.calib.message}", (16, 20), 28, (0, 255, 255))
+            cv2.rectangle(disp, (16, 64), (16 + int(300 * self.calib.progress), 78), (0, 255, 0), -1)
+            cv2.rectangle(disp, (16, 64), (316, 78), (255, 255, 255), 1)
+        elif st == "PLAY":
+            tm = self.turns
+            T(disp, f"เทิร์น {tm.turn}   นับได้ {tm.counted}/{tm.reps}   ลอง {tm.attempts}/{tm.max_attempts}", (16, 8), 28)
+            if self.last_rep:
+                lr = self.last_rep
+                col = {"PERFECT": (0, 255, 0), "GOOD": (0, 255, 255), "BAD": (0, 0, 255)}[lr["quality"]]
+                T(disp, f"ครั้งที่ {lr['rep_id']}: {lr['quality']}", (16, 50), 26, col)
+            else:
+                T(disp, "ย่อสควอชได้เลย  (ยกสองมือเหนือหัวเพื่อพัก)", (16, 50), 24, (200, 200, 200))
+            for i, name in enumerate(self.live):
+                T(disp, name, (16, 100 + 32 * i), 26, (60, 60, 255))
+        elif st == "LOST":
+            T(disp, "ตรวจจับตัวไม่ได้ — เกมหยุดชั่วคราว (ไม่หักเลือด)", (16, 12), 28, (0, 0, 255))
+            T(disp, "ถอยให้เห็นทั้งตัวและยืนในกรอบ", (16, 52), 24)
+        elif st == "PAUSED":
+            T(disp, "พักเกม", (16, 12), 32)
+            T(disp, "ชี้ 'เล่นต่อ' ค้างไว้ หรือกางแขน (T)", (16, 52), 24, (0, 255, 255))
+            self._draw_menu(disp, self.pause_menu)
+        elif st == "TURN_END":
+            self._draw_turn_end(disp)
+        # เคอร์เซอร์
+        if st in ("MENU", "PAUSED", "TURN_END") and ctrl["pointer"]["active"]:
+            p = ctrl["pointer"]
+            cv2.circle(disp, (int(p["x"] * w), int(p["y"] * h)), 14, (0, 0, 255), -1)
+            cv2.circle(disp, (int(p["x"] * w), int(p["y"] * h)), 18, (255, 255, 255), 2)
+        for g, v in ctrl["gesture_progress"].items():
+            if v > 0:
+                cv2.rectangle(disp, (w - 210, 12 if g == "start" else 40), (w - 210 + int(190 * v), 28 if g == "start" else 56), (0, 255, 255), -1)
+                T(disp, g, (w - 290, 6 if g == "start" else 34), 20)
+        pm = float(np.mean(self.recent_ms)) if self.recent_ms else 0
+        cv2.putText(disp, f"{1000 / pm:4.1f} fps  {pm:4.0f} ms/frame" if pm else "", (w - 260, h - 12),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.55, (200, 200, 200), 1)
+        return disp
+
+    def _draw_menu(self, img, menu):
+        h, w = img.shape[:2]
+        for b in menu.buttons:
+            x0, y0, x1, y1 = int(b.x * w), int(b.y * h), int((b.x + b.w) * w), int((b.y + b.h) * h)
+            hot = menu.hover == b.id
+            cv2.rectangle(img, (x0, y0), (x1, y1), (0, 200, 255) if hot else (230, 230, 230), 4 if hot else 2)
+            if hot:
+                cv2.rectangle(img, (x0, y1 - 10), (x0 + int((x1 - x0) * menu.progress), y1), (0, 255, 0), -1)
+            self.tt.draw(img, b.label, (x0 + 20, y0 + (y1 - y0) // 2 - 20), 34)
+
+    def _draw_turn_end(self, img):
+        h, w = img.shape[:2]
+        ev = self.turn_end_ev or {}
+        ov = img.copy()
+        cv2.rectangle(ov, (int(0.06 * w), int(0.12 * h)), (int(0.94 * w), int(0.70 * h)), (0, 0, 0), -1)
+        cv2.addWeighted(ov, 0.7, img, 0.3, 0, img)
+        T = self.tt.draw
+        x, y = int(0.09 * w), int(0.15 * h)
+        T(img, f"จบเทิร์น {ev.get('turn')}: นับได้ {ev.get('counted')} ครั้ง  ดาเมจ {ev.get('damage')}", (x, y), 32)
+        card = ev.get("coach_card")
+        y += 56
+        if card:
+            T(img, f"Coach: ข้อที่พลาดบ่อยสุด — {card['name']} ({card['count']} ครั้ง)", (x, y), 28, (0, 200, 255))
+            y += 44
+            for ln in wrap(card["what_wrong"], 26, int(0.8 * w), self.tt):
+                T(img, ln, (x, y), 26, (60, 60, 255)); y += 38
+            for ln in wrap("แก้: " + card["how_to_fix"], 26, int(0.8 * w), self.tt):
+                T(img, ln, (x, y), 26); y += 38
+        else:
+            T(img, "ท่าสวยทุกครั้ง ไม่มีข้อผิดให้แก้", (x, y), 28, (0, 255, 0))
+        self._draw_menu(img, self.next_menu)
+
+
+# ---------------------------------------------------------------------------
+# เปิดแหล่งภาพ + ลูปหลัก
+# ---------------------------------------------------------------------------
+def pct(a, p):
+    a = list(a)
+    return float(np.percentile(a, p)) if len(a) else float("nan")
+
+
+def make_source(args):
+    if args.sim_fps or args.sim_drop or args.sim_jitter or args.sim_outage:
+        outages = []
+        for part in filter(None, (args.sim_outage or "").split(",")):
+            a, d = part.split(":")
+            outages.append((float(a), float(d)))
+        return SimLiveSource(args.source, args.sim_fps, args.sim_drop, args.sim_jitter, outages)
+    if args.source.isdigit():
+        return CameraSource(int(args.source), CAM_WIDTH, CAM_HEIGHT, CAM_FPS)
+    return FileSource(args.source, args.loop)
+
+
+def build_parser():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--source", default="0", help="เลขกล้อง หรือพาธคลิป")
+    ap.add_argument("--mode", default="oblique", choices=["front", "oblique", "front_side"])
+    ap.add_argument("--udp", default=None, help="host:port ที่ส่ง event ให้เกม (เช่น 127.0.0.1:5005)")
+    ap.add_argument("--headless", action="store_true", help="ไม่เปิดหน้าต่าง (ทดสอบกับคลิป)")
+    ap.add_argument("--auto-baseline", action="store_true", help="(เฉพาะคลิป) หาค่าฐานจากคลิปเอง ข้ามเมนู/Calibrate")
+    ap.add_argument("--start-now", action="store_true", help="ข้ามเมนู ไป PREP เลย")
+    ap.add_argument("--loop", action="store_true", help="(เฉพาะคลิป) เล่นวนซ้ำ")
+    ap.add_argument("--clips-dir", default="clips")
+    ap.add_argument("--no-clips", action="store_true")
+    ap.add_argument("--quiet", action="store_true", help="ไม่พิมพ์ event ทาง stdout")
+    ap.add_argument("--max-seconds", type=float, default=0)
+    ap.add_argument("--sim-fps", type=float, default=0, help="จำลองกล้องสด: ลด fps (เช่น 12)")
+    ap.add_argument("--sim-drop", type=float, default=0, help="จำลองกล้องสด: สุ่มทิ้งเฟรม 0-1")
+    ap.add_argument("--sim-jitter", type=float, default=0, help="จำลองกล้องสด: เวลาเฟรมสั่น (วินาที)")
+    ap.add_argument("--sim-outage", default="", help="จำลองกล้องหลุด 'เริ่ม:นาน,เริ่ม:นาน' (วินาทีของคลิป)")
+    return ap
+
+
+def main(argv=None, source=None):
+    args = build_parser().parse_args(argv)
     if not MODEL_PATH.exists():
-        raise FileNotFoundError(f"Download pose_landmarker_lite.task to {MODEL_PATH}")
+        raise FileNotFoundError(f"ต้องมีโมเดล pose_landmarker_lite.task ที่ {MODEL_PATH}")
+    app = App(args)
+    src = source or make_source(args)
+    app.fps = src.fps
+
+    if args.auto_baseline:
+        import clip_test
+        raws, _ = clip_test.extract_raws(args.source)
+        base = sc.calibrate_offline([r for r in raws if r is not None], args.mode)
+        if base is None:
+            raise RuntimeError("หาค่าฐานจากคลิปไม่ได้ (เห็นตัวครบไม่พอ)")
+        app.base = base
+        app.out.emit({"type": "calibrated", "fwd_known": base.fwd_known, "mode": args.mode,
+                      "hip_height_m": round(base.hip_h, 3), "auto_baseline": True})
+        app.begin_play(0.0)
+    elif args.start_now:
+        app.start_game(0.0)
 
     options = mp.tasks.vision.PoseLandmarkerOptions(
         base_options=mp.tasks.BaseOptions(model_asset_path=str(MODEL_PATH)),
-        running_mode=mp.tasks.vision.RunningMode.VIDEO,
-        num_poses=1,
-    )
-
-    camera = cv2.VideoCapture(CAMERA_INDEX)
-    if not camera.isOpened():
-        raise RuntimeError("Cannot open camera. Try CAMERA_INDEX = 1.")
-
-    baseline_height = None
-    baseline_knee = None
-    calibration_samples = []
-    calibrating = False
-    phase = "READY"
-    down_frames = 0
-    bad_frames = 0
-    invalid_during_rep = False
-    rep_id = 0
-    last_result = "--"
-    started_down = 0.0
-    last_rep_time = -100.0
-    timer_start = time.monotonic()
-    last_timestamp_ms = -1
-
+        running_mode=mp.tasks.vision.RunningMode.VIDEO, num_poses=1)
+    last_ms, prev_t, errors_in_row = -1, None, 0
     try:
-        with mp.tasks.vision.PoseLandmarker.create_from_options(options) as detector:
-            while True:
-                ok, frame = camera.read()
-                if not ok:
+        with mp.tasks.vision.PoseLandmarker.create_from_options(options) as det:
+            if not args.headless:
+                cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
+            while not app.quit:
+                status, frame, t, t_grab = src.read()
+                if status == "end":
                     break
-                frame = cv2.flip(frame, 1)
-                rgb = np.ascontiguousarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
-                mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-
-                ms = int((time.monotonic() - timer_start) * 1000)
-                ms = max(ms, last_timestamp_ms + 1)
-                last_timestamp_ms = ms
-                result = detector.detect_for_video(mp_image, ms)
-                points = result.pose_landmarks[0] if result.pose_landmarks else None
-                metrics = measure(points) if points is not None else None
-                if points is not None:
-                    draw_skeleton(frame, points)
-
-                if calibrating:
-                    if metrics is None:
-                        calibration_samples.clear()
-                    else:
-                        calibration_samples.append(metrics)
-                        if len(calibration_samples) >= 20:
-                            baseline_height = float(np.mean([m[0] for m in calibration_samples]))
-                            baseline_knee = float(np.mean([m[1] for m in calibration_samples]))
-                            calibrating = False
-                            phase = "READY"
-                            last_result = "CALIBRATED"
-
-                elif baseline_height is not None:
-                    if metrics is None:
-                        if phase == "DOWN":
-                            invalid_during_rep = True
-                            down_frames = 0
-                    else:
-                        height, knee_ratio = metrics
-                        relative_height = height / baseline_height
-                        now = time.monotonic()
-
-                        if phase == "READY" and now - last_rep_time > 0.8:
-                            if relative_height < DOWN_LEVEL:
-                                down_frames += 1
-                                if down_frames >= MIN_DOWN_FRAMES:
-                                    phase = "DOWN"
-                                    started_down = now
-                                    bad_frames = 0
-                                    invalid_during_rep = False
-                            else:
-                                down_frames = 0
-
-                        elif phase == "DOWN":
-                            if knee_ratio < baseline_knee - KNEE_DROP:
-                                bad_frames += 1
-                            if relative_height > UP_LEVEL and now - started_down > 0.3:
-                                rep_id += 1
-                                if invalid_during_rep:
-                                    last_result = "UNKNOWN"
-                                elif bad_frames >= MIN_BAD_FRAMES:
-                                    last_result = "KNEE_VALGUS"
-                                else:
-                                    last_result = "CORRECT"
-                                payload = {"rep_id": rep_id, "result": last_result}
-                                print(json.dumps(payload), flush=True)
-                                phase = "READY"
-                                down_frames = 0
-                                last_rep_time = now
-
-                status = "Press C to calibrate while standing" if baseline_height is None else f"Phase: {phase}"
-                if calibrating:
-                    status = f"Calibrating: {len(calibration_samples)}/20"
-
-                    # วาดพื้นหลังสีดำ
-                cv2.rectangle(
-                    frame,
-                    (10, 10),       # มุมซ้ายบน
-                    (350, 140),     # มุมขวาล่าง
-                    (0, 0, 0),      # สีดำ (BGR)
-                    -1              # เติมสีเต็มพื้นที่
-                )
-                cv2.putText(frame, status, (15, 35), cv2.FONT_HERSHEY_SIMPLEX,
-                            0.7, (255, 255, 255), 2)
-                cv2.putText(frame, f"Reps: {rep_id}  Result: {last_result}",
-                            (15, 70), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
-                cv2.putText(frame, "C = recalibrate   Q = quit", (15, 105),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 2)
-                cv2.imshow("Squat detector - 2D prototype", frame)
-
-                key = cv2.waitKey(1) & 0xFF
-                if key == ord("q"):
+                if status == "lost":                          # กล้องหลุด/ไม่มีภาพ: รอ ไม่ปิดโปรแกรม
+                    app.on_camera_lost()
+                    if not args.headless and (cv2.waitKey(30) & 0xFF) == ord("q"):
+                        break
+                    if not src.is_live:
+                        continue
+                    time.sleep(0.005)                          # กันวนถี่เมื่อไม่มีภาพ
+                    continue
+                if app.camera_lost:
+                    app.on_camera_back(t)
+                if args.max_seconds and t > args.max_seconds:
                     break
-                if key == ord("c"):
-                    calibrating = True
-                    calibration_samples.clear()
-                    baseline_height = None
-                    baseline_knee = None
-                    phase = "READY"
-                    down_frames = 0
-                    last_result = "CALIBRATING"
+                if prev_t is not None and t > prev_t and src.is_live:
+                    app.fps = 0.9 * app.fps + 0.1 * float(np.clip(1.0 / (t - prev_t), 5, 60))
+                prev_t = t
+                app.last_t = t
+                try:
+                    app._frame_for_ring = frame
+                    small = frame if frame.shape[1] <= DETECT_WIDTH else cv2.resize(
+                        frame, (DETECT_WIDTH, int(frame.shape[0] * DETECT_WIDTH / frame.shape[1])),
+                        interpolation=cv2.INTER_AREA)
+                    rgb = np.ascontiguousarray(cv2.cvtColor(small, cv2.COLOR_BGR2RGB))
+                    ms = max(int(t * 1000), last_ms + 1)          # timestamp ที่ส่งให้ MediaPipe ต้องเพิ่มขึ้นเสมอ
+                    last_ms = ms
+                    res = det.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), ms)
+                    raw = None
+                    if res.pose_world_landmarks and res.pose_landmarks:
+                        raw = sc.raw_from_landmarks(res.pose_world_landmarks[0], t, res.pose_landmarks[0])
+                    ctrl = app.step(frame, raw, t, t_grab)
+                    errors_in_row = 0
+                except Exception as exc:                          # noqa: BLE001  ข้อผิดพลาดเฟรมเดียวต้องไม่ล้มทั้งเกม
+                    errors_in_row += 1
+                    if errors_in_row <= 3 or errors_in_row % 100 == 0:
+                        app.out.emit({"type": "error", "where": "frame", "msg": f"{type(exc).__name__}: {exc}"[:200]})
+                    if errors_in_row > 300:
+                        raise
+                    continue
+                ms_proc = (time.monotonic() - t_grab) * 1000
+                app.proc_ms.append(ms_proc)
+                app.recent_ms.append(ms_proc)
+                if not args.headless:
+                    cv2.imshow(WINDOW, app.draw(frame, raw, ctrl, t))
+                    key = cv2.waitKey(1) & 0xFF
+                    if key == ord("q"):
+                        break
+                    if key == ord("c") and app.state not in ("MENU",):
+                        app.calib.reset(); app.set_state("PREP", t)
+                    if key == ord("s") and app.state == "MENU":
+                        app.start_game(t)
+                    if key == ord(" ") and app.state in ("PLAY", "PAUSED"):
+                        app.set_state("PAUSED" if app.state == "PLAY" else "PLAY", t)
+                        if app.state == "PLAY":
+                            app.tracker.reset()
     finally:
-        camera.release()
+        src.close()
         cv2.destroyAllWindows()
+        if app.recorder:
+            app.recorder.wait()
+    pm = app.proc_ms
+    summary = {"type": "summary", "frames": len(pm),
+               "frame_ms": {"mean": round(float(np.mean(pm)), 1) if len(pm) else None, "p50": round(pct(pm, 50), 1),
+                            "p95": round(pct(pm, 95), 1), "max": round(max(pm), 1) if len(pm) else None},
+               "rep_event_latency_ms": {"n": len(app.rep_latency_ms), "p50": round(pct(app.rep_latency_ms, 50), 1),
+                                        "max": round(max(app.rep_latency_ms), 1) if app.rep_latency_ms else None},
+               "dropped_frames": getattr(src, "dropped", 0), "camera_outages": app.camera_outages,
+               "reps": app.tracker.rep_count, "turn": app.turns.turn}
+    app.out.emit(summary)
+    return app
 
 
 if __name__ == "__main__":

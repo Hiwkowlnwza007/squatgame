@@ -1,0 +1,7 @@
+imageio-ffmpeg==0.8.2
+mediapipe==1.2.3
+numpy==2.5.4
+opencv-python==5.0.0.93
+pillow==13.0.0
+remotezip==0.12.6
+stream-unzip==0.0.101

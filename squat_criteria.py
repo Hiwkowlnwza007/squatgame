@@ -1,0 +1,907 @@
+"""squat_criteria.py — เกณฑ์ตรวจท่าสควอช 10 ข้อ (อิงรายการของ Myer et al. 2014)
+
+หลักการ
+- ใช้ world landmarks (หน่วยเมตร) แปลงเป็นแกนของตัวผู้เล่นเอง: lat (ซ้าย-ขวา), up (ขึ้น), fwd (หน้า)
+- ทุกค่าเทียบกับ "ท่ายืนของผู้เล่นคนนั้น" (Baseline จาก Calibrator) ไม่ใช้ค่าพิกัดภาพตายตัว
+- 1 เกณฑ์ = 1 ฟังก์ชัน check_XX_ชื่อ(rep, base, mode) คืน dict:
+    id, name, ok, confidence, issues, span_s, value
+  ok: True=ผ่าน / False=ผิด / None=วัดไม่ได้ (ไม่ใช่ผิด)
+- เกมลงโทษเฉพาะ ok=False และ confidence >= medium (ดู penalties())
+
+ข้อควรจำ: ค่าใน TH ทั้งหมดเป็น "ค่าตั้งต้น" ที่ยังไม่ได้ปรับจากคลิปที่ผู้รู้ติดป้าย
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+import numpy as np
+
+# ---------------------------------------------------------------------------
+# ค่าคงที่ / เกณฑ์ (ทั้งหมดเป็นค่าตั้งต้น ต้องปรับจากคลิปจริง)
+# ---------------------------------------------------------------------------
+VIS_MIN = 0.5            # visibility ขั้นต่ำของจุดที่ใช้วัด
+CALIB_FRAMES = 20        # (ใช้เฉพาะ calibrate_offline กับคลิป) จำนวนเฟรมที่ใช้เก็บค่าฐาน
+CALIB_S = 0.7            # กล้องสด: ต้องยืนนิ่งต่อเนื่องกี่วินาที (≈20 เฟรมที่ 30 fps)
+CALIB_MIN_FRAMES = 8     # และต้องมีอย่างน้อยกี่เฟรม (กัน fps ต่ำมากจนเหลือไม่กี่เฟรม)
+CALIB_STILL_M = 0.03     # ช่วงขยับสะโพกสูงสุดระหว่างเก็บค่าฐาน (เมตร)
+STANCE_RATIO_MIN = 0.6   # ระยะข้อเท้า / ระยะไหล่ ต่ำสุดที่ยอมรับ (ท่าเตรียมสควอช)
+STANCE_RATIO_MAX = 1.6   # สูงสุด ถ้าเกินถือว่ากางขากว้างเกินไป
+
+# ตัวตรวจนับรอบ (hip_h สัมพัทธ์ = 1.0 ตอนยืน)
+DOWN_LEVEL = 0.80        # ต่ำกว่านี้ถือว่าเริ่มย่อจริง
+UP_LEVEL = 0.93          # สูงกว่านี้ถือว่ายืนขึ้นแล้ว
+DESCENT_START_LEVEL = 0.95   # จุดเริ่มการลง (ย้อนหาในช่วงก่อนย่อ)
+MIN_DOWN_S = 0.10          # ต่ำกว่า DOWN_LEVEL ต่อเนื่องกี่วินาทีถึงนับว่าเริ่มย่อ (≈3 เฟรมที่ 30 fps)
+MIN_REP_GAP_S = 0.8
+LOST_S = 0.5             # ตรวจจับตัวไม่ได้ต่อเนื่องเกินกี่วินาที = tracking_lost (≈15 เฟรมที่ 30 fps)
+MAX_GAP_S = 1.0          # ช่องว่างระหว่างเฟรมเกินนี้ (กล้องหลุด/ค้าง) = ทิ้งรอบที่กำลังนับ
+MAX_INVALID_FRAC = 0.35  # ถ้าเฟรมที่วัดไม่ได้ในรอบเกินนี้ จะไม่นับรอบ
+DOWN_PHASE_REL = 0.90    # เฟรมที่ต่ำกว่านี้ = ช่วงย่อ (ใช้ตัดสินท่านั่ง)
+
+TH = {
+    # 1 ศีรษะ: มุมก้มศีรษะที่เพิ่มจากท่ายืน (องศา)
+    "head_down_deg": 25.0,
+    # 2 อก (proxy): ความยาวไหล่-สะโพกหดเทียบท่ายืน
+    "chest_collapse_ratio": 0.88,
+    # 3 ลำตัว: โน้มไปหน้าเพิ่มจากท่ายืน / เอียงข้าง (องศา)
+    "torso_lean_deg": 55.0,
+    "torso_side_deg": 15.0,   # oblique มี noise แกน lat ~±5° จึงตั้งหลวมไว้ก่อน
+    # 4 สะโพก: สะโพกสองข้างสูงต่างกัน / เลื่อนข้างจากท่ายืน (เมตร)
+    "hip_tilt_m": 0.05,
+    "hip_shift_m": 0.10,      # ทดลองกับคลิปท่าดี: hip_shift แกว่ง ±0.06 m จาก noise ของแกน lat
+    # 5 เข่าด้านหน้า: อัตราเข่า/ข้อเท้า (lat) ที่ลดลงจากท่ายืน และเข่าหุบเข้าด้านเดียว (เมตร)
+    "knee_ratio_drop": 0.15,
+    "knee_in_m": 0.05,
+    "knee_min_bad_s": 0.10,   # ผิดต่อเนื่องรวมกี่วินาทีถึงนับ (≈3 เฟรมที่ 30 fps) ไม่ผูกกับ fps
+    # 6 หน้าแข้ง: มุมหน้าแข้งจากแนวดิ่ง (องศา) มากสุดที่ยอมรับ
+    "shin_deg": 50.0,
+    # 7 เท้า: ส้นเท้ายกขึ้นเทียบท่ายืน (เมตร)
+    # (ไม่ใช้ระยะเท้าที่เปลี่ยนตัดสิน: ในคลิปท่าดี ankle_gap แกว่งถึง 0.18 m จาก noise ของโมเดล → ค่า value เท่านั้น)
+    "heel_lift_m": 0.04,
+    # 8 จังหวะลง: เวลาลงสั้นสุดที่ยอมรับ (วินาที)
+    "descent_min_s": 0.8,
+    # 9 ความลึก: สะโพกสูงกว่าเข่าได้ไม่เกินนี้ (เมตร) ถึงถือว่าลงลึกพอ
+    "depth_hip_above_knee_m": 0.04,
+    # 10 จังหวะขึ้น: เวลาขึ้นสั้นสุด (วินาที) / ลำตัวโน้มเพิ่มช่วงต้นการขึ้น (องศา)
+    "ascent_min_s": 0.5,
+    "ascent_lean_gain_deg": 15.0,
+}
+
+
+# ค่า TH ข้างบนคือ "ค่าเข้ม" (TH_STRICT) ที่ประมาณเอง — ทดสอบกับชุดข้อมูล Mendeley (ท่าสควอชมือถือ 12 คน, ป้าย good/bad
+# ของผู้สร้างชุดข้อมูล ยังไม่มีผู้รู้ยืนยัน) พบว่า "ท่าถูก" ถูกตัดสิน BAD เกือบทุกรอบ (ดู PROGRESS.md ข้อ G/H)
+# จึงมีโปรไฟล์ "ผ่อนปรน" ต่อมุมกล้อง (TH_MODE) ที่ผ่อนเฉพาะเงื่อนไขที่ติดเพราะสัญญาณรบกวน และปรับเกณฑ์จังหวะ/ความลึก
+# ให้พอดีกับท่าปกติ (ท่าถูกโดนจับผิดราว 10–20% ต่อเงื่อนไข) กฎ: ผ่อนเท่านั้น ไม่เข้มกว่า TH_STRICT
+# ที่มา: tune_from_eval.py (เปอร์เซ็นไทล์ที่ 90 ของท่าถูก; ความลึก/จังหวะใช้ที่ใกล้ P80/P20 แล้วปัดเป็นเลขกลม)
+# ยังเป็นค่าประมาณจากข้อมูลที่ตั้งกล้องไม่เหมือนเดโม → ต้องจูนใหม่ด้วยคลิปที่ตั้งกล้องแบบเดโม (TUNING.md)
+TH_STRICT = dict(TH)
+TH_MODE = {
+    "front": {
+        "head_down_deg": 100.0,            # มุมหน้าตรงวัดแกน fwd ไม่ได้ (ความเชื่อถือ low อยู่แล้ว) → แทบปิด
+        "torso_lean_deg": 60.0, "heel_lift_m": 0.05, "ascent_lean_gain_deg": 26.0,
+        "descent_min_s": 0.40, "ascent_min_s": 0.35, "depth_hip_above_knee_m": 0.10,
+    },
+    "oblique": {
+        "head_down_deg": 60.0, "torso_side_deg": 40.0, "hip_tilt_m": 0.06, "hip_shift_m": 0.185,
+        "knee_ratio_drop": 0.19, "knee_in_m": 0.14, "heel_lift_m": 0.08,
+        "descent_min_s": 0.40, "ascent_min_s": 0.35, "depth_hip_above_knee_m": 0.10,
+    },
+}
+_ACTIVE_PROFILE = {"mode": None}
+
+
+def th_for(mode: str | None) -> dict:
+    """ค่าเกณฑ์ที่ใช้จริงของโหมดกล้องนั้น (ไม่แตะ TH ส่วนกลาง)"""
+    d = dict(TH_STRICT)
+    d.update(TH_MODE.get(mode or "", {}))
+    return d
+
+
+def use_profile(mode: str | None) -> None:
+    """สลับ TH ส่วนกลางเป็นโปรไฟล์ของโหมดกล้อง (เรียกจาก evaluate_rep/live_flags; ไม่ทำซ้ำถ้าโหมดเดิม)"""
+    if _ACTIVE_PROFILE["mode"] != mode:
+        TH.clear()
+        TH.update(th_for(mode))
+        _ACTIVE_PROFILE["mode"] = mode
+
+# ความเชื่อถือของแต่ละแกนในแต่ละโหมดกล้อง (ประเมินเบื้องต้น ต้องยืนยันด้วยการทดลองเทียบมุม)
+# front: เห็นซ้าย-ขวา/ขึ้นลงชัด แต่ความลึก (fwd) จาก z ไม่แน่นอน
+# oblique: ตัวเลือกหลักเมื่อมีกล้องตัวเดียว ทุกแกนปานกลาง ยกเว้น up
+# front_side: ใช้กับคลิป 2 ไฟล์ซิงก์กันเท่านั้น
+CONF_RANK = {"low": 0, "medium": 1, "high": 2}
+AXIS_QUALITY = {
+    "front":      {"lat": "high",   "up": "high", "fwd": "low"},
+    "oblique":    {"lat": "medium", "up": "high", "fwd": "medium"},
+    "front_side": {"lat": "high",   "up": "high", "fwd": "high"},
+}
+
+FOOT_EDGE_Y = 0.97       # จุดเท้าอยู่ลึกกว่านี้ (สัดส่วนความสูงภาพ) = เท้าหลุด/ชิดขอบภาพ → ข้อ 7 เชื่อถือต่ำ
+FOOT_EDGE_FRAC = 0.3     # สัดส่วนเฟรมช่วงย่อที่เท้าชิดขอบ ถึงจะลดความเชื่อถือ
+
+# MediaPipe landmark ids
+NOSE = 0
+L_EAR, R_EAR = 7, 8
+L_SH, R_SH = 11, 12
+L_HIP, R_HIP = 23, 24
+L_KNEE, R_KNEE = 25, 26
+L_ANK, R_ANK = 27, 28
+L_HEEL, R_HEEL = 29, 30
+L_TOE, R_TOE = 31, 32
+CORE = (L_SH, R_SH, L_HIP, R_HIP, L_KNEE, R_KNEE, L_ANK, R_ANK)
+
+# ข้อความแนะนำ (ร่าง — ให้คนที่รู้เรื่องท่าตรวจก่อนใช้จริง)
+TIPS_TH = {
+    1: "เก็บคาง มองไปข้างหน้า อย่าก้มหน้ามองพื้น",
+    2: "เปิดอก ยกอกขึ้น อย่าให้หลังค่อม",
+    3: "ตั้งลำตัวให้ตรงขึ้น อย่าโน้มตัวไปข้างหน้าหรือเอียงข้าง",
+    4: "ถ่ายน้ำหนักให้เท่ากันสองข้าง สะโพกอย่าเอียงหรือเลื่อนไปข้างใดข้างหนึ่ง",
+    5: "ดันเข่าออกให้ตามแนวปลายเท้า อย่าให้เข่าหุบเข้าหากัน",
+    6: "ส่งสะโพกไปด้านหลังมากขึ้น หน้าแข้งอย่าเอียงไปข้างหน้าเกินไป",
+    7: "กดส้นเท้าติดพื้นตลอด และวางเท้าให้อยู่กับที่",
+    8: "ย่อลงช้าๆ ควบคุมจังหวะ อย่าทิ้งตัวลง",
+    9: "ย่อให้ลึกขึ้นจนสะโพกเสมอเข่า",
+    10: "ดันตัวขึ้นอย่างควบคุม ให้สะโพกกับไหล่ขึ้นพร้อมกัน อย่าเอาสะโพกขึ้นก่อน",
+}
+
+NAMES_TH = {
+    1: "ศีรษะ", 2: "อก", 3: "ลำตัว", 4: "สะโพก", 5: "เข่าด้านหน้า",
+    6: "หน้าแข้ง", 7: "เท้า", 8: "จังหวะลง", 9: "ความลึก", 10: "จังหวะขึ้น",
+}
+
+
+# ---------------------------------------------------------------------------
+# โครงข้อมูล
+# ---------------------------------------------------------------------------
+@dataclass
+class RawFrame:
+    """เฟรมดิบจาก MediaPipe: W = world landmarks (33,3) เมตร, vis = (33,)"""
+    t: float
+    W: np.ndarray
+    vis: np.ndarray
+    lm: np.ndarray | None = None     # พิกัดภาพ (33,2) ช่วง 0-1 ใช้วาดโครงกระดูก/ทำคลิป
+
+
+@dataclass
+class FrameData:
+    """เฟรมที่แปลงเป็นแกนผู้เล่นแล้ว: P[:, 0]=lat, [:, 1]=up, [:, 2]=fwd"""
+    t: float
+    P: np.ndarray
+    vis: np.ndarray
+    rel: float = float("nan")   # ความสูงสะโพก-ข้อเท้า / ค่าท่ายืน
+    lm: np.ndarray | None = None   # พิกัดภาพ (33,2) 0-1 (ใช้เช็คว่าเท้าอยู่ในภาพไหม)
+
+
+@dataclass
+class Baseline:
+    lat: np.ndarray
+    up: np.ndarray
+    fwd: np.ndarray
+    fwd_known: bool
+    feat: dict            # ค่าลักษณะท่ายืน (ชื่อเดียวกับ features())
+    hip_h: float
+    mode: str = "oblique"
+
+
+@dataclass
+class Rep:
+    frames: list = field(default_factory=list)   # FrameData ทั้งรอบ (ก่อนย่อ → ยืนสุด)
+    invalid_frac: float = 0.0
+
+    def arrays(self):
+        P = np.stack([f.P for f in self.frames])
+        vis = np.stack([f.vis for f in self.frames])
+        t = np.array([f.t for f in self.frames])
+        rel = np.array([f.rel for f in self.frames])
+        return P, vis, t, rel
+
+
+def raw_from_landmarks(world_landmarks, t: float, image_landmarks=None) -> RawFrame:
+    """แปลงผลของ MediaPipe (result.pose_world_landmarks[0], result.pose_landmarks[0]) เป็น RawFrame"""
+    W = np.array([[p.x, p.y, p.z] for p in world_landmarks], dtype=float)
+    vis = np.array([getattr(p, "visibility", 1.0) or 0.0 for p in world_landmarks], dtype=float)
+    lm = None if image_landmarks is None else np.array([[p.x, p.y] for p in image_landmarks], dtype=np.float32)
+    return RawFrame(t, W, vis, lm)
+
+
+def core_visible(vis: np.ndarray, idxs=CORE) -> bool:
+    return bool(np.all(vis[list(idxs)] >= VIS_MIN))
+
+
+# ---------------------------------------------------------------------------
+# ลักษณะท่า (features) — คำนวณแบบเวกเตอร์ ได้ NaN ถ้าจุดที่ใช้มองไม่เห็น
+# ---------------------------------------------------------------------------
+def _need(vis, idxs):
+    return np.all(vis[:, list(idxs)] >= VIS_MIN, axis=1)
+
+
+def _deg(a, b):
+    return np.degrees(np.arctan2(a, b))
+
+
+def features(P: np.ndarray, vis: np.ndarray) -> dict:
+    """P: (n,33,3) แกนผู้เล่น, vis: (n,33) → dict ของอาร์เรย์ (n,)"""
+    n = P.shape[0]
+    nan = np.full(n, np.nan)
+
+    def masked(values, idxs):
+        return np.where(_need(vis, idxs), values, nan)
+
+    hip_mid = (P[:, L_HIP] + P[:, R_HIP]) / 2
+    ank_mid = (P[:, L_ANK] + P[:, R_ANK]) / 2
+    knee_mid = (P[:, L_KNEE] + P[:, R_KNEE]) / 2
+    sh_mid = (P[:, L_SH] + P[:, R_SH]) / 2
+
+    out = {}
+    out["hip_h"] = masked(hip_mid[:, 1] - ank_mid[:, 1], (L_HIP, R_HIP, L_ANK, R_ANK))
+    out["hip_tilt"] = masked(P[:, R_HIP, 1] - P[:, L_HIP, 1], (L_HIP, R_HIP))
+    out["hip_shift"] = masked(hip_mid[:, 0] - ank_mid[:, 0], (L_HIP, R_HIP, L_ANK, R_ANK))
+
+    knee_gap = np.abs(P[:, R_KNEE, 0] - P[:, L_KNEE, 0])
+    ank_gap = np.abs(P[:, R_ANK, 0] - P[:, L_ANK, 0])
+    out["ankle_gap"] = masked(ank_gap, (L_ANK, R_ANK))
+    out["knee_ratio"] = masked(knee_gap / np.maximum(ank_gap, 0.05), (L_KNEE, R_KNEE, L_ANK, R_ANK))
+    out["knee_in_L"] = masked(P[:, L_KNEE, 0] - P[:, L_ANK, 0], (L_KNEE, L_ANK))
+    out["knee_in_R"] = masked(-(P[:, R_KNEE, 0] - P[:, R_ANK, 0]), (R_KNEE, R_ANK))
+
+    shinL = _deg(P[:, L_KNEE, 2] - P[:, L_ANK, 2], P[:, L_KNEE, 1] - P[:, L_ANK, 1])
+    shinR = _deg(P[:, R_KNEE, 2] - P[:, R_ANK, 2], P[:, R_KNEE, 1] - P[:, R_ANK, 1])
+    out["shin"] = masked((shinL + shinR) / 2, (L_KNEE, R_KNEE, L_ANK, R_ANK))
+
+    trunk = sh_mid - hip_mid
+    out["lean"] = masked(_deg(trunk[:, 2], trunk[:, 1]), (L_SH, R_SH, L_HIP, R_HIP))
+    out["side"] = masked(_deg(trunk[:, 0], trunk[:, 1]), (L_SH, R_SH, L_HIP, R_HIP))
+    out["trunk_len"] = masked(np.linalg.norm(trunk, axis=1), (L_SH, R_SH, L_HIP, R_HIP))
+    out["shoulder_gap"] = masked(np.abs(P[:, R_SH, 0] - P[:, L_SH, 0]), (L_SH, R_SH))
+
+    ear_ok = _need(vis, (L_EAR, R_EAR, L_SH, R_SH))
+    nose_ok = _need(vis, (NOSE, L_SH, R_SH))
+    head_pt = np.where(ear_ok[:, None], (P[:, L_EAR] + P[:, R_EAR]) / 2, P[:, NOSE])
+    hv = head_pt - sh_mid
+    out["head"] = np.where(ear_ok | nose_ok, _deg(hv[:, 2], hv[:, 1]), nan)
+
+    out["heel_L"] = masked(P[:, L_HEEL, 1] - P[:, L_TOE, 1], (L_HEEL, L_TOE))
+    out["heel_R"] = masked(P[:, R_HEEL, 1] - P[:, R_TOE, 1], (R_HEEL, R_TOE))
+    out["thigh_drop"] = masked(hip_mid[:, 1] - knee_mid[:, 1], (L_HIP, R_HIP, L_KNEE, R_KNEE))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# แกนผู้เล่น + Calibrator
+# ---------------------------------------------------------------------------
+def _unit(v):
+    n = np.linalg.norm(v)
+    return v / n if n > 1e-9 else v
+
+
+def build_axes(W_mean: np.ndarray, vis_mean: np.ndarray):
+    """สร้างแกน lat/up/fwd จากท่ายืนเฉลี่ย (พิกัดดิบ) คืน (lat, up, fwd, fwd_known)"""
+    hip = (W_mean[L_HIP] + W_mean[R_HIP]) / 2
+    ank = (W_mean[L_ANK] + W_mean[R_ANK]) / 2
+    up = _unit(hip - ank)                       # ยืนตรง: สะโพกอยู่เหนือข้อเท้า → ไม่ต้องเดาทิศ
+    lat0 = W_mean[R_HIP] - W_mean[L_HIP]
+    lat = _unit(lat0 - np.dot(lat0, up) * up)
+    fwd = _unit(np.cross(lat, up))
+    known = bool(np.all(vis_mean[[L_HEEL, R_HEEL, L_TOE, R_TOE]] >= VIS_MIN))
+    if known:
+        toe = (W_mean[L_TOE] + W_mean[R_TOE]) / 2
+        heel = (W_mean[L_HEEL] + W_mean[R_HEEL]) / 2
+        if np.dot(fwd, toe - heel) < 0:         # ให้ fwd ชี้จากส้นไปปลายเท้า
+            fwd = -fwd
+    return lat, up, fwd, known
+
+
+def to_player(raw: RawFrame, base: Baseline) -> FrameData:
+    M = np.stack([base.lat, base.up, base.fwd])           # (3,3)
+    P = (raw.W - raw.W[[L_HIP, R_HIP]].mean(axis=0)) @ M.T
+    fd = FrameData(raw.t, P, raw.vis, lm=raw.lm)
+    h = features(P[None], raw.vis[None])["hip_h"][0]
+    fd.rel = h / base.hip_h if base.hip_h > 1e-6 else float("nan")
+    return fd
+
+
+class Calibrator:
+    """เก็บค่าฐาน: ยืนนิ่งในท่าเตรียมสควอช (ระยะเท้าปกติ) ต่อเนื่อง CALIB_FRAMES เฟรม
+    ท่ากางแขนใช้เป็น "สัญญาณเริ่ม" ได้ (ดู body_control.py) แต่เท้าต้องอยู่ท่าเตรียมสควอช"""
+
+    def __init__(self, mode: str = "oblique"):
+        self.mode = mode
+        self.samples: list[RawFrame] = []
+        self.message = "ยืนนิ่งในท่าเตรียมสควอช"
+        self.baseline: Baseline | None = None
+
+    def reset(self):
+        self.samples.clear()
+        self.baseline = None
+
+    @property
+    def progress(self) -> float:
+        if len(self.samples) < 2:
+            return 0.0
+        return min(1.0, (self.samples[-1].t - self.samples[0].t) / CALIB_S)
+
+    def add(self, raw: RawFrame | None) -> Baseline | None:
+        if raw is None or not core_visible(raw.vis):
+            self.samples.clear()
+            self.message = "มองไม่เห็นตัวครบ ถอยให้เห็นทั้งตัว"
+            return None
+        sh = np.linalg.norm(raw.W[R_SH] - raw.W[L_SH])
+        ank = np.linalg.norm(raw.W[R_ANK] - raw.W[L_ANK])
+        ratio = ank / max(sh, 1e-6)
+        if ratio > STANCE_RATIO_MAX:
+            self.samples.clear()
+            self.message = "กางขากว้างเกินไป ยืนในท่าเตรียมสควอช (ความกว้างประมาณช่วงไหล่)"
+            return None
+        if ratio < STANCE_RATIO_MIN:
+            self.samples.clear()
+            self.message = "เท้าชิดเกินไป ยืนกางเท้าประมาณช่วงไหล่"
+            return None
+        if self.samples and raw.t - self.samples[-1].t > MAX_GAP_S:
+            self.samples.clear()                      # ภาพขาดช่วง → เริ่มเก็บใหม่ ไม่ต่อข้ามช่องว่าง
+        self.samples.append(raw)
+        self.message = "นิ่งไว้..."
+        while len(self.samples) > 1 and raw.t - self.samples[0].t > CALIB_S * 1.5:
+            self.samples.pop(0)                       # เก็บแค่หน้าต่างล่าสุด
+        if len(self.samples) < CALIB_MIN_FRAMES or self.samples[-1].t - self.samples[0].t < CALIB_S * 0.95:
+            return None
+        # world landmarks อิงสะโพกเป็นจุดกำเนิดทุกเฟรม → ดูความนิ่งจากตำแหน่งข้อเท้า (เทียบสะโพก)
+        ank_pos = np.array([(s.W[L_ANK] + s.W[R_ANK]) / 2 for s in self.samples])
+        if np.ptp(ank_pos, axis=0).max() > CALIB_STILL_M:
+            self.samples.pop(0)           # ยังขยับอยู่ → เลื่อนหน้าต่างต่อ
+            self.message = "ยืนนิ่งกว่านี้อีกนิด"
+            return None
+        base = make_baseline(self.samples, self.mode)
+        if base is None:
+            self.samples.clear()
+            self.message = "ค่าฐานผิดปกติ ลองใหม่"
+            return None
+        self.baseline = base
+        self.message = "Calibrate สำเร็จ"
+        return base
+
+
+def make_baseline(samples: list, mode: str = "oblique") -> Baseline | None:
+    """สร้าง Baseline จาก RawFrame ท่ายืนหลายเฟรม (คืน None ถ้าค่าผิดปกติ)"""
+    Wm = np.mean([s.W for s in samples], axis=0)
+    vm = np.mean([s.vis for s in samples], axis=0)
+    lat, up, fwd, known = build_axes(Wm, vm)
+    base = Baseline(lat, up, fwd, known, {}, 1.0, mode)
+    frames = [to_player(s, base) for s in samples]
+    P = np.stack([f.P for f in frames])
+    V = np.stack([f.vis for f in frames])
+    feats = features(P, V)
+    base.feat = {k: float(np.nanmean(v)) if np.isfinite(v).any() else float("nan")
+                 for k, v in feats.items()}
+    base.hip_h = base.feat["hip_h"]
+    if not np.isfinite(base.hip_h) or base.hip_h <= 0.2:
+        return None
+    return base
+
+
+def calibrate_offline(raws: list, mode: str = "oblique", n: int = CALIB_FRAMES) -> Baseline | None:
+    """ใช้ทดสอบกับคลิปเท่านั้น: เลือกช่วง n เฟรมที่ยืนสูงสุดและนิ่งที่สุดในคลิปเป็นค่าฐาน"""
+    ok = [r for r in raws if core_visible(r.vis)]
+    if len(ok) < n:
+        return None
+    h = np.array([np.linalg.norm((r.W[L_HIP] + r.W[R_HIP]) / 2 - (r.W[L_ANK] + r.W[R_ANK]) / 2) for r in ok])
+    best, best_score = 0, -1e9
+    for i in range(len(ok) - n + 1):
+        w = h[i:i + n]
+        score = w.mean() - 5.0 * np.ptp(w)
+        if score > best_score:
+            best, best_score = i, score
+    return make_baseline(ok[best:best + n], mode)
+
+
+# ---------------------------------------------------------------------------
+# RepTracker: นับรอบและตัดช่วงของแต่ละรอบ
+# ---------------------------------------------------------------------------
+class RepTracker:
+    """ป้อนเฟรมทีละเฟรม (FrameData หรือ None ถ้าตรวจจับไม่ได้)
+    update() คืน Rep เมื่อจบ 1 รอบ มิฉะนั้นคืน None"""
+
+    def __init__(self, preroll_s: float = 2.0):
+        self.phase = "READY"
+        self.rep_count = 0
+        self.tracking_lost = False
+        self.preroll_s = preroll_s
+        self._pre: list[FrameData] = []
+        self._rep: list[FrameData] = []
+        self._invalid = 0
+        self._lost_since = None
+        self._down_since = None
+        self._down_n = 0
+        self._prev_t = None
+        self._last_end_t = -100.0
+        self._skip_rep = False
+
+    def reset(self):
+        """ล้างสถานะชั่วคราว (พัก/กล้องหลุด/เทิร์นใหม่) แต่ **ไม่รีเซ็ตจำนวนรอบ** — rep_id ต้องไม่ซ้ำตลอดเซสชัน
+        (ไม่งั้นชื่อคลิป/ประวัติเทิร์นชนกัน)"""
+        count = self.rep_count
+        self.__init__(self.preroll_s)
+        self.rep_count = count
+
+    def update(self, fd: FrameData | None, t: float):
+        valid = fd is not None and np.isfinite(fd.rel)
+        if self._prev_t is not None and t - self._prev_t > MAX_GAP_S:
+            # ภาพขาดช่วงนาน (กล้องหลุด/ค้าง): ทิ้งรอบที่กำลังนับและประวัติก่อนหน้า กันนับรอบข้ามช่องว่าง
+            self.phase, self._rep, self._pre = "READY", [], []
+            self._down_since, self._down_n, self._invalid = None, 0, 0
+        self._prev_t = t
+        if valid:
+            self._lost_since = None
+        elif self._lost_since is None:
+            self._lost_since = t
+        self.tracking_lost = self._lost_since is not None and (t - self._lost_since) >= LOST_S
+        if self.phase == "DOWN":
+            if not valid:
+                self._invalid += 1
+                self._rep.append(FrameData(t, np.full((33, 3), np.nan), np.zeros(33), float("nan"), None))
+                return None
+            self._rep.append(fd)
+            if fd.rel > UP_LEVEL:
+                return self._finish(t)
+            return None
+        if not valid:
+            self._down_since, self._down_n = None, 0
+            return None
+        self._pre.append(fd)
+        while self._pre and t - self._pre[0].t > self.preroll_s:
+            self._pre.pop(0)
+        if t - self._last_end_t < MIN_REP_GAP_S:
+            return None
+        if fd.rel < DOWN_LEVEL:
+            if self._down_since is None:
+                self._down_since, self._down_n = t, 0
+            self._down_n += 1
+            if t - self._down_since >= MIN_DOWN_S and self._down_n >= 2:
+                self.phase = "DOWN"
+                # ย้อนหาจุดเริ่มลง: เฟรมล่าสุดที่ยังสูงกว่า DESCENT_START_LEVEL
+                k = None
+                for i in range(len(self._pre) - 1, -1, -1):
+                    if self._pre[i].rel >= DESCENT_START_LEVEL:
+                        k = i
+                        break
+                if k is None:               # ไม่เคยเห็นท่ายืนก่อนลง (เช่นคลิปเริ่มกลางรอบ) → ไม่นับรอบนี้
+                    self._skip_rep = True
+                    k = 0
+                else:
+                    self._skip_rep = False
+                self._rep = list(self._pre[k:])
+                self._invalid = 0
+        else:
+            self._down_since, self._down_n = None, 0
+        return None
+
+    def _finish(self, t):
+        rep = Rep(self._rep, self._invalid / max(len(self._rep), 1))
+        self.phase = "READY"
+        self._rep, self._pre = [], []
+        self._down_since, self._down_n = None, 0
+        self._last_end_t = t
+        if rep.invalid_frac > MAX_INVALID_FRAC or self._skip_rep:
+            return None                         # ข้อมูลขาดเยอะ ไม่นับรอบ
+        self.rep_count += 1
+        return rep
+
+
+# ---------------------------------------------------------------------------
+# ตัวช่วยของเกณฑ์
+# ---------------------------------------------------------------------------
+def _conf(mode: str, *axes: str) -> str:
+    q = AXIS_QUALITY.get(mode, AXIS_QUALITY["oblique"])
+    return min((q[a] for a in axes), key=lambda c: CONF_RANK[c])
+
+
+def _res(cid, ok, conf, issues=None, span=None, value=None):
+    return {
+        "id": cid, "name": NAMES_TH[cid], "ok": ok, "confidence": conf,
+        "issues": issues or [], "span_s": span, "value": value,
+    }
+
+
+def _span(t, mask):
+    idx = np.flatnonzero(mask)
+    if idx.size == 0:
+        return None
+    return [float(t[idx[0]]), float(t[idx[-1]])]
+
+
+def _prep(rep: Rep):
+    P, vis, t, rel = rep.arrays()
+    F = features(P, vis)
+    down = np.isfinite(rel) & (rel < DOWN_PHASE_REL)
+    return P, vis, t, rel, F, down
+
+
+def _bottom(rel):
+    return int(np.nanargmin(rel)) if np.isfinite(rel).any() else None
+
+
+def _delta(F, base, key):
+    return F[key] - base.feat.get(key, np.nan)
+
+
+def _unknown(cid, conf="low", why="วัดไม่ได้ (จุดที่ใช้มองไม่เห็น)"):
+    return _res(cid, None, conf, [why])
+
+
+# ---------------------------------------------------------------------------
+# 10 เกณฑ์
+# ---------------------------------------------------------------------------
+def check_01_head(rep, base, mode):
+    if not base.fwd_known:
+        return _unknown(1)
+    _, _, t, _, F, down = _prep(rep)
+    d = _delta(F, base, "head")
+    valid = down & np.isfinite(d)
+    if not valid.any():
+        return _unknown(1)
+    bad = valid & (d > TH["head_down_deg"])
+    conf = _conf(mode, "fwd")
+    if bad.any():
+        return _res(1, False, conf, ["ก้มหน้ามากเกินไป"], _span(t, bad), float(np.nanmax(d[valid])))
+    return _res(1, True, conf, value=float(np.nanmax(d[valid])))
+
+
+def check_02_chest(rep, base, mode):
+    """proxy: วัดอกตรงๆ ไม่ได้ด้วย 33 จุด → ความเชื่อถือต่ำเสมอ (ไม่ถูกลงโทษ)"""
+    _, _, t, _, F, down = _prep(rep)
+    ratio = F["trunk_len"] / base.feat["trunk_len"]
+    valid = down & np.isfinite(ratio)
+    if not valid.any():
+        return _unknown(2)
+    bad = valid & (ratio < TH["chest_collapse_ratio"])
+    if bad.any():
+        return _res(2, False, "low", ["อกอาจยุบ/หลังค่อม (ประมาณจากความยาวลำตัว)"],
+                    _span(t, bad), float(np.nanmin(ratio[valid])))
+    return _res(2, True, "low", value=float(np.nanmin(ratio[valid])))
+
+
+def check_03_torso(rep, base, mode):
+    _, _, t, _, F, down = _prep(rep)
+    lean = _delta(F, base, "lean") if base.fwd_known else np.full(len(t), np.nan)
+    side = np.abs(_delta(F, base, "side"))
+    lv = down & np.isfinite(lean)
+    sv = down & np.isfinite(side)
+    if not lv.any() and not sv.any():
+        return _unknown(3)
+    issues, spans, confs = [], [], []
+    bad_l = lv & (lean > TH["torso_lean_deg"])
+    bad_s = sv & (side > TH["torso_side_deg"])
+    if bad_l.any():
+        issues.append("โน้มลำตัวไปข้างหน้ามากเกินไป"); spans.append(_span(t, bad_l)); confs.append(_conf(mode, "fwd"))
+    if bad_s.any():
+        issues.append("ลำตัวเอียงไปด้านข้าง"); spans.append(_span(t, bad_s)); confs.append(_conf(mode, "lat"))
+    val = float(np.nanmax(lean[lv])) if lv.any() else None
+    if issues:
+        span = [min(s[0] for s in spans), max(s[1] for s in spans)]
+        conf = max(confs, key=lambda c: CONF_RANK[c])
+        return _res(3, False, conf, issues, span, val)
+    conf = min([_conf(mode, "fwd")] * bool(lv.any()) + [_conf(mode, "lat")] * bool(sv.any()),
+               key=lambda c: CONF_RANK[c])
+    return _res(3, True, conf, value=val)
+
+
+def check_04_hips(rep, base, mode):
+    _, _, t, _, F, down = _prep(rep)
+    tilt = np.abs(_delta(F, base, "hip_tilt"))
+    shift = np.abs(_delta(F, base, "hip_shift"))
+    tv, sv = down & np.isfinite(tilt), down & np.isfinite(shift)
+    if not tv.any() and not sv.any():
+        return _unknown(4)
+    issues, spans = [], []
+    bad_t = tv & (tilt > TH["hip_tilt_m"])
+    bad_s = sv & (shift > TH["hip_shift_m"])
+    if bad_t.any():
+        issues.append("สะโพกสองข้างสูงไม่เท่ากัน"); spans.append(_span(t, bad_t))
+    if bad_s.any():
+        issues.append("สะโพกเลื่อนไปด้านข้าง"); spans.append(_span(t, bad_s))
+    conf = _conf(mode, "lat", "up")
+    val = float(np.nanmax(tilt[tv])) if tv.any() else None
+    if issues:
+        return _res(4, False, conf, issues, [min(s[0] for s in spans), max(s[1] for s in spans)], val)
+    return _res(4, True, conf, value=val)
+
+
+def _dur(t, mask) -> float:
+    """เวลารวม (วินาที) ของเฟรมที่ mask เป็นจริง — ไม่ขึ้นกับ fps"""
+    if not mask.any():
+        return 0.0
+    dt = float(np.median(np.diff(t))) if len(t) > 1 else 1 / 30
+    return float(mask.sum() * dt)
+
+
+def check_05_knees_front(rep, base, mode):
+    _, _, t, _, F, down = _prep(rep)
+    ratio_drop = base.feat["knee_ratio"] - F["knee_ratio"]
+    inL = _delta(F, base, "knee_in_L")
+    inR = _delta(F, base, "knee_in_R")
+    rv = down & np.isfinite(ratio_drop)
+    if not rv.any():
+        return _unknown(5)
+    bad_ratio = rv & (ratio_drop > TH["knee_ratio_drop"])
+    bad_L = down & np.isfinite(inL) & (inL > TH["knee_in_m"])
+    bad_R = down & np.isfinite(inR) & (inR > TH["knee_in_m"])
+    flagged = bad_ratio | bad_L | bad_R
+    conf = _conf(mode, "lat")
+    val = float(np.nanmax(ratio_drop[rv]))
+    need = TH["knee_min_bad_s"]
+    if _dur(t, flagged) >= need:
+        issues = ["เข่าหุบเข้าด้านใน"]
+        if _dur(t, bad_L) >= need and _dur(t, bad_R) < need:
+            issues = ["เข่าซ้ายหุบเข้าด้านใน"]
+        elif _dur(t, bad_R) >= need and _dur(t, bad_L) < need:
+            issues = ["เข่าขวาหุบเข้าด้านใน"]
+        return _res(5, False, conf, issues, _span(t, flagged), val)
+    return _res(5, True, conf, value=val)
+
+
+def check_06_shins(rep, base, mode):
+    """ตัดสินเฉพาะหน้าแข้งเอียงมากเกินไป — ห้ามตั้งกฎ 'เข่าห้ามเลยปลายเท้า'"""
+    if not base.fwd_known:
+        return _unknown(6)
+    _, _, t, _, F, down = _prep(rep)
+    shin = np.abs(F["shin"])
+    valid = down & np.isfinite(shin)
+    if not valid.any():
+        return _unknown(6)
+    bad = valid & (shin > TH["shin_deg"])
+    conf = _conf(mode, "fwd", "up")
+    if bad.any():
+        return _res(6, False, conf, ["หน้าแข้งเอียงไปข้างหน้ามากเกินไป"], _span(t, bad),
+                    float(np.nanmax(shin[valid])))
+    return _res(6, True, conf, value=float(np.nanmax(shin[valid])))
+
+
+def _feet_near_edge(rep: Rep, down) -> bool:
+    ys = []
+    for f, d in zip(rep.frames, down):
+        if d and f.lm is not None:
+            ys.append(max(f.lm[i][1] for i in (L_HEEL, R_HEEL, L_TOE, R_TOE)))
+    return bool(ys) and float(np.mean(np.array(ys) >= FOOT_EDGE_Y)) >= FOOT_EDGE_FRAC
+
+
+def check_07_feet(rep, base, mode):
+    _, _, t, _, F, down = _prep(rep)
+    hl = _delta(F, base, "heel_L")
+    hr = _delta(F, base, "heel_R")
+    lv, rv = (down & np.isfinite(hl)), (down & np.isfinite(hr))
+    if not (lv.any() or rv.any()):
+        return _unknown(7)
+    bad_h = (lv & (hl > TH["heel_lift_m"])) | (rv & (hr > TH["heel_lift_m"]))
+    conf = _conf(mode, "up")
+    if _feet_near_edge(rep, down):                  # เท้าหลุด/ชิดขอบภาพ → จุดส้น/ปลายเท้าเป็นแค่การเดาของโมเดล
+        conf = "low"
+    val = float(max(np.nanmax(x[m]) for x, m in ((hl, lv), (hr, rv)) if m.any()))
+    if bad_h.any():
+        return _res(7, False, conf, ["ส้นเท้ายกขึ้นจากพื้น"], _span(t, bad_h), val)
+    return _res(7, True, conf, value=val)
+
+
+def check_08_descent(rep, base, mode):
+    _, _, t, rel, F, down = _prep(rep)
+    ib = _bottom(rel)
+    if ib is None or ib == 0:
+        return _unknown(8)
+    dur = float(t[ib] - t[0])
+    conf = _conf(mode, "up")
+    if dur < TH["descent_min_s"]:
+        return _res(8, False, conf, ["ลงเร็วเกินไป ควบคุมจังหวะ"], [float(t[0]), float(t[ib])], dur)
+    return _res(8, True, conf, value=dur)
+
+
+def check_09_depth(rep, base, mode):
+    _, _, t, rel, F, down = _prep(rep)
+    drop = F["thigh_drop"]
+    valid = np.isfinite(drop)
+    if not valid.any():
+        return _unknown(9)
+    ib = int(np.nanargmin(np.where(valid, drop, np.nan)))
+    val = float(drop[ib])
+    conf = _conf(mode, "up")
+    if val > TH["depth_hip_above_knee_m"]:
+        return _res(9, False, conf, ["ย่อไม่ลึกพอ สะโพกยังสูงกว่าเข่า"],
+                    [float(t[max(ib - 3, 0)]), float(t[min(ib + 3, len(t) - 1)])], val)
+    return _res(9, True, conf, value=val)
+
+
+def check_10_ascent(rep, base, mode):
+    _, _, t, rel, F, down = _prep(rep)
+    ib = _bottom(rel)
+    if ib is None or ib >= len(t) - 1:
+        return _unknown(10)
+    dur = float(t[-1] - t[ib])
+    issues, spans, confs = [], [], []
+    if dur < TH["ascent_min_s"]:
+        issues.append("ลุกขึ้นเร็วเกินไป ควบคุมจังหวะ")
+        spans.append([float(t[ib]), float(t[-1])]); confs.append(_conf(mode, "up"))
+    if base.fwd_known:
+        lean = F["lean"]
+        mid_rel = (rel[ib] + 1.0) / 2
+        after = np.flatnonzero((np.arange(len(t)) > ib) & np.isfinite(rel) & (rel >= mid_rel))
+        if after.size and np.isfinite(lean[ib]) and np.isfinite(lean[after[0]]):
+            gain = float(lean[after[0]] - lean[ib])
+            if gain > TH["ascent_lean_gain_deg"]:
+                issues.append("สะโพกขึ้นก่อนไหล่ ลำตัวโน้มไปข้างหน้าตอนลุก")
+                spans.append([float(t[ib]), float(t[after[0]])]); confs.append(_conf(mode, "fwd"))
+    conf = _conf(mode, "up") if not issues else max(confs, key=lambda c: CONF_RANK[c])
+    if issues:
+        return _res(10, False, conf, issues, [min(s[0] for s in spans), max(s[1] for s in spans)], dur)
+    return _res(10, True, conf, value=dur)
+
+
+CHECKS = (
+    check_01_head, check_02_chest, check_03_torso, check_04_hips, check_05_knees_front,
+    check_06_shins, check_07_feet, check_08_descent, check_09_depth, check_10_ascent,
+)
+
+
+# ---------------------------------------------------------------------------
+# ประเมินทั้งรอบ / ลงโทษ / payload ส่งเกม
+# ---------------------------------------------------------------------------
+def evaluate_rep(rep: Rep, base: Baseline, mode: str | None = None) -> list:
+    """ประเมินครบ 10 ข้อตอนจบรอบ ข้อหนึ่งพังไม่ล้มทั้งเกม"""
+    mode = mode or base.mode
+    use_profile(mode)
+    out = []
+    for i, fn in enumerate(CHECKS, start=1):
+        try:
+            out.append(fn(rep, base, mode))
+        except Exception as exc:                      # noqa: BLE001
+            r = _unknown(i, "low", f"ข้อผิดพลาดภายใน: {type(exc).__name__}")
+            out.append(r)
+    return out
+
+
+def penalties(results: list) -> list:
+    """เฉพาะข้อที่ผิดจริง (ok=False) และความเชื่อถือ >= medium"""
+    return [r for r in results if r["ok"] is False and CONF_RANK[r["confidence"]] >= CONF_RANK["medium"]]
+
+
+def rep_quality(results: list) -> tuple[str, float]:
+    """PERFECT (ไม่มีข้อผิด)=ดาเมจเต็ม / GOOD (ผิด 1 ข้อ)=ลดครึ่ง / BAD (ผิด 2 ข้อขึ้นไป)=0"""
+    n = len(penalties(results))
+    if n == 0:
+        return "PERFECT", 1.0
+    if n == 1:
+        return "GOOD", 0.5
+    return "BAD", 0.0
+
+
+def _py(x):
+    if isinstance(x, (np.floating,)):
+        return None if not np.isfinite(x) else float(x)
+    if isinstance(x, float):
+        return None if not math.isfinite(x) else x
+    if isinstance(x, (np.integer,)):
+        return int(x)
+    if isinstance(x, (list, tuple)):
+        return [_py(i) for i in x]
+    if isinstance(x, dict):
+        return {k: _py(v) for k, v in x.items()}
+    return x
+
+
+def aux_metrics(rep: Rep, base: Baseline) -> dict:
+    """ค่าที่วัดได้ของทุกเงื่อนไข (key = ชื่อใน TH ที่ใช้เทียบ) ไว้ใช้จูนค่า — ไม่ใช้ตัดสินในเกม
+    (ข้อที่มีหลายเงื่อนไข เช่น ลำตัว/สะโพก/เข่า/จังหวะขึ้น ต้องดูค่าแยกถึงรู้ว่าเงื่อนไขไหนทำให้ติด)"""
+    P, vis, t, rel, F, down = _prep(rep)
+
+    def mx(x, mask=down):
+        m = mask & np.isfinite(x)
+        return float(np.nanmax(x[m])) if m.any() else None
+
+    def mn(x, mask=down):
+        m = mask & np.isfinite(x)
+        return float(np.nanmin(x[m])) if m.any() else None
+
+    a = {}
+    a["head_down_deg"] = mx(_delta(F, base, "head")) if base.fwd_known else None
+    a["chest_collapse_ratio"] = mn(F["trunk_len"] / base.feat["trunk_len"])
+    a["torso_lean_deg"] = mx(_delta(F, base, "lean")) if base.fwd_known else None
+    a["torso_side_deg"] = mx(np.abs(_delta(F, base, "side")))
+    a["hip_tilt_m"] = mx(np.abs(_delta(F, base, "hip_tilt")))
+    a["hip_shift_m"] = mx(np.abs(_delta(F, base, "hip_shift")))
+    a["knee_ratio_drop"] = mx(base.feat["knee_ratio"] - F["knee_ratio"])
+    kin = [v for v in (mx(_delta(F, base, "knee_in_L")), mx(_delta(F, base, "knee_in_R"))) if v is not None]
+    a["knee_in_m"] = max(kin) if kin else None
+    a["shin_deg"] = mx(np.abs(F["shin"])) if base.fwd_known else None
+    hh = [v for v in (mx(_delta(F, base, "heel_L")), mx(_delta(F, base, "heel_R"))) if v is not None]
+    a["heel_lift_m"] = max(hh) if hh else None
+    ib = _bottom(rel)
+    a["descent_min_s"] = float(t[ib] - t[0]) if ib is not None and ib > 0 else None
+    drop = F["thigh_drop"]
+    a["depth_hip_above_knee_m"] = float(np.nanmin(drop)) if np.isfinite(drop).any() else None
+    a["ascent_min_s"] = float(t[-1] - t[ib]) if ib is not None and ib < len(t) - 1 else None
+    a["ascent_lean_gain_deg"] = None
+    if ib is not None and base.fwd_known and ib < len(t) - 1:
+        mid_rel = (rel[ib] + 1.0) / 2
+        after = np.flatnonzero((np.arange(len(t)) > ib) & np.isfinite(rel) & (rel >= mid_rel))
+        lean = F["lean"]
+        if after.size and np.isfinite(lean[ib]) and np.isfinite(lean[after[0]]):
+            a["ascent_lean_gain_deg"] = float(lean[after[0]] - lean[ib])
+    return a
+
+
+def detail_text(r: dict) -> str | None:
+    """ตัวเลขสั้นๆ ให้ผู้เล่นเห็นว่าผิดไปเท่าไร (แสดงในคลิป)"""
+    v, i, cid = r.get("value"), " ".join(r.get("issues") or []), r["id"]
+    if v is None:
+        return None
+    if cid == 1:
+        return f"ก้มหน้าเพิ่ม {v:.0f}° (ควรไม่เกิน {TH['head_down_deg']:.0f}°)"
+    if cid == 3 and "โน้ม" in i:
+        return f"โน้มลำตัวเพิ่ม {v:.0f}° (ควรไม่เกิน {TH['torso_lean_deg']:.0f}°)"
+    if cid == 4 and "ไม่เท่ากัน" in i:
+        return f"สะโพกสองข้างสูงต่างกัน {v * 100:.0f} ซม."
+    if cid == 6:
+        return f"หน้าแข้งเอียง {v:.0f}° (ควรไม่เกิน {TH['shin_deg']:.0f}°)"
+    if cid == 7:
+        return f"ส้นเท้ายก {v * 100:.0f} ซม."
+    if cid == 8:
+        return f"ลงใช้ {v:.1f} วินาที (ควรอย่างน้อย {TH['descent_min_s']:.1f})"
+    if cid == 9:
+        return f"สะโพกยังสูงกว่าเข่า {v * 100:.0f} ซม. (ควรไม่เกิน {TH['depth_hip_above_knee_m'] * 100:.0f})"
+    if cid == 10 and "เร็ว" in i:
+        return f"ขึ้นใช้ {v:.1f} วินาที (ควรอย่างน้อย {TH['ascent_min_s']:.1f})"
+    return None
+
+
+def rep_payload(rep_id: int, rep: Rep, results: list, clip_path: str | None = None, base: Baseline | None = None) -> dict:
+    """dict ที่แปลงเป็น JSON ได้ ส่งให้เกม (annotations = ข้อความที่ใช้โชว์ตามช่วงเวลาในคลิป)"""
+    quality, damage = rep_quality(results)
+    pen = penalties(results)
+    t0 = rep.frames[0].t if rep.frames else None
+    t1 = rep.frames[-1].t if rep.frames else None
+    annotations = []
+    t_bottom = None
+    if rep.frames:
+        _, _, tt, rr = rep.arrays()
+        if np.isfinite(rr).any():
+            t_bottom = float(tt[int(np.nanargmin(rr))])
+    for r in pen:
+        if r["span_s"]:
+            s0, s1 = r["span_s"]
+            # จุดที่ผิดชัดสุด (ใช้หยุดภาพในคลิป): ส่วนใหญ่ผิดตอนอยู่ต่ำสุด ถ้าอยู่นอกช่วงให้ใช้กลางช่วง
+            peak = t_bottom if (t_bottom is not None and s0 <= t_bottom <= s1) else (s0 + s1) / 2
+            annotations.append({
+                "check_id": r["id"], "name": r["name"],
+                "start_s": s0, "end_s": s1, "peak_s": peak,
+                "what_wrong": "; ".join(r["issues"]), "detail": detail_text(r),
+                "how_to_fix": TIPS_TH[r["id"]],
+            })
+    return _py({
+        "rep_id": rep_id, "correct": not pen, "quality": quality, "damage": damage,
+        "t_start_s": t0, "t_end_s": t1, "clip": clip_path,
+        "penalty_ids": [r["id"] for r in pen],
+        "annotations": annotations, "checks": results, "aux": aux_metrics(rep, base) if base is not None else None,
+    })
+
+
+def live_flags(fd: FrameData, base: Baseline, mode: str | None = None) -> dict:
+    """แจ้งเตือนสดรายเฟรมเฉพาะข้อที่ดูได้ทันที: คืน {ชื่อข้อ: [landmark ids ที่ควรวาดแดง]}"""
+    if fd is None or not np.isfinite(fd.rel) or fd.rel >= DOWN_PHASE_REL:
+        return {}
+    use_profile(mode or base.mode)
+    F = features(fd.P[None], fd.vis[None])
+    g = lambda k: F[k][0]
+    flags = {}
+    drop = base.feat["knee_ratio"] - g("knee_ratio")
+    inL, inR = g("knee_in_L") - base.feat["knee_in_L"], g("knee_in_R") - base.feat["knee_in_R"]
+    if np.isfinite(drop) and drop > TH["knee_ratio_drop"]:
+        flags["เข่าหุบ"] = [L_KNEE, R_KNEE]
+    elif np.isfinite(inL) and inL > TH["knee_in_m"]:
+        flags["เข่าซ้ายหุบ"] = [L_KNEE]
+    elif np.isfinite(inR) and inR > TH["knee_in_m"]:
+        flags["เข่าขวาหุบ"] = [R_KNEE]
+    if abs(g("hip_tilt") - base.feat["hip_tilt"]) > TH["hip_tilt_m"]:
+        flags["สะโพกเอียง"] = [L_HIP, R_HIP]
+    if g("heel_L") - base.feat["heel_L"] > TH["heel_lift_m"]:
+        flags["ส้นซ้ายยก"] = [L_HEEL]
+    if g("heel_R") - base.feat["heel_R"] > TH["heel_lift_m"]:
+        flags["ส้นขวายก"] = [R_HEEL]
+    if base.fwd_known and g("lean") - base.feat["lean"] > TH["torso_lean_deg"]:
+        flags["ลำตัวโน้ม"] = [L_SH, R_SH]
+    return flags

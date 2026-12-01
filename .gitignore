@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+clips/
+clips_test/
+*.pyc
+testclips/mendeley/*.mp4
+eval_results.json
+eval_run.log
+highlight_set.mp4
+eval_run*.log
