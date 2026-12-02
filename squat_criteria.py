@@ -44,6 +44,7 @@ DESCENT_START_LEVEL = 0.95   # จุดเริ่มการลง (ย้�
 MIN_DOWN_S = 0.10          # ต่ำกว่า DOWN_LEVEL ต่อเนื่องกี่วินาทีถึงนับว่าเริ่มย่อ (≈3 เฟรมที่ 30 fps)
 FAST_DOWN_LEVEL = 0.65     # ต่ำกว่านี้ ≥2 เฟรมติด = ย่อลึกจริง นับเริ่มย่อได้ทันทีแม้ช่วงเวลาสั้นกว่า MIN_DOWN_S
                            # (กล้องสดทิ้งเฟรม → ท่าย่อเร็วถูกสุ่มเห็นแค่ 2 เฟรม ช่วง <0.1 วิ แล้วรอบหายเงียบ; ค่าตั้งต้น ยังไม่ได้จูนกับคนจริง)
+MIN_REP_S = 0.45           # รอบ (เริ่มลง→ยืนสุด) สั้นกว่านี้ = ภาพกระตุก ไม่ใช่สควอช (ลงเร็วสุด 0.40 + ขึ้น 0.35 ตามเกณฑ์ข้อ 8/10) → ไม่นับ (rep_rejected too_short); ค่าตั้งต้น ยังไม่ได้จูนกับคนจริง
 MIN_REP_GAP_S = 0.8
 LOST_S = 0.5             # ตรวจจับตัวไม่ได้ต่อเนื่องเกินกี่วินาที = tracking_lost (≈15 เฟรมที่ 30 fps)
 MAX_GAP_S = 1.0          # ช่องว่างระหว่างเฟรมเกินนี้ (กล้องหลุด/ค้าง) = ทิ้งรอบที่กำลังนับ
@@ -117,8 +118,9 @@ def th_for(mode: str | None) -> dict:
 def use_profile(mode: str | None) -> None:
     """สลับ TH ส่วนกลางเป็นโปรไฟล์ของโหมดกล้อง (เรียกจาก evaluate_rep/live_flags; ไม่ทำซ้ำถ้าโหมดเดิม)"""
     if _ACTIVE_PROFILE["mode"] != mode:
+        new = th_for(mode)                                   # ตรวจมุมก่อน: ผิดแล้วโยน ValueError โดย TH ไม่ถูกล้างทิ้ง
         TH.clear()
-        TH.update(th_for(mode))
+        TH.update(new)
         _ACTIVE_PROFILE["mode"] = mode
 
 # ความเชื่อถือของแต่ละแกน (ประเมินเบื้องต้น ต้องยืนยันด้วยการทดลองเทียบมุม)
@@ -512,6 +514,7 @@ def make_baseline(samples: list, mode: str = "oblique") -> Baseline | None:
 
 def calibrate_offline(raws: list, mode: str = "oblique", n: int = CALIB_FRAMES) -> Baseline | None:
     """ใช้ทดสอบกับคลิปเท่านั้น: เลือกช่วง n เฟรมที่ยืนสูงสุดและนิ่งที่สุดในคลิปเป็นค่าฐาน"""
+    _check_mode(mode)                                        # มุมผิดให้ล้มเร็ว ไม่ต้องรอประมวลผลทั้งคลิปก่อน
     ok = [r for r in raws if core_visible(r.vis)]
     if len(ok) < n:
         return None
@@ -630,6 +633,9 @@ class RepTracker:
         self._last_end_t = t
         if self._skip_rep:
             self.last_reject = "started_mid_rep"      # ไม่เคยเห็นท่ายืนก่อนลง
+            return None
+        if rep.frames and rep.frames[-1].t - rep.frames[0].t < MIN_REP_S:
+            self.last_reject = "too_short"            # กระตุก 1-2 เฟรมที่ rel ตก แล้วกลับ (กฎ FAST_DOWN_LEVEL ต้องไม่เปิดช่องให้นับเป็นรอบ)
             return None
         if rep.invalid_frac > MAX_INVALID_FRAC:
             self.last_reject = "missing_data"         # ข้อมูลขาดเยอะ ไม่นับรอบ

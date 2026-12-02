@@ -39,7 +39,7 @@ def main():
         ("fps ลดเหลือ 10", ["--sim-fps", "10"], dict(min_reps=ref - 1, outage=False)),
         # ทิ้งเฟรม 20% บนคลิปเฉียง: โมเดลหาตัวไม่เจอต่อเนื่อง >0.5 วิ ในบางช่วง (→ tracking_lost หยุดเกมชั่วคราว) จึงเสียได้หลายรอบ
         # ข้อจำกัดของโมเดล/ภาพ ไม่ใช่บั๊กตัวนับ (PROGRESS ข้อ Z) → ยอมเสียได้ 5 รอบ แต่ยังต้องไม่ล้ม/ไม่นับซ้ำ
-        ("สุ่มทิ้งเฟรม 20% + เวลาเฟรมสั่น", ["--sim-drop", "0.2", "--sim-jitter", "0.02"], dict(min_reps=ref - 5, outage=False, lost_ok=True)),
+        ("สุ่มทิ้งเฟรม 20% + เวลาเฟรมสั่น", ["--sim-drop", "0.2", "--sim-jitter", "0.02"], dict(min_reps=ref - 5, outage=False)),
         ("กล้องหลุด 0.4 วิกลางรอบ (2.5–2.9 วิ) ต้องทิ้งรอบที่ถูกตัด ไม่ทิ้งรอบอื่น", ["--sim-outage", "2.5:0.4"], dict(min_reps=ref - 1, outage=True)),   # รอบที่ถูกตัดกลางคันไม่นับ (ตามออกแบบ) เสียได้ 1
         ("กล้องหลุดกลางรอบ (1.7–3.2 วิ) ต้องไม่นับรอบที่ขาด", ["--sim-outage", "1.7:1.5"], dict(min_reps=ref - 2, outage=True)),
         ("หลุดสองครั้ง + fps 15", ["--sim-fps", "15", "--sim-outage", "0.6:0.5,4.2:0.6"], dict(min_reps=ref - 2, outage=True)),
@@ -67,7 +67,8 @@ def main():
             ("จบโปรแกรมปกติ (มี summary)", summ is not None),
             ("ไม่มี error ต่อเฟรม", not errs),
             (f"นับรอบได้ ≥ {exp['min_reps']} (ได้ {reps}, อ้างอิง {ref})", reps >= exp["min_reps"]),
-            (f"ไม่นับรอบเกินอ้างอิง +1 (กันนับซ้ำ; ได้ {reps}, อ้างอิง {ref})", reps <= ref + 1),
+            (f"ไม่นับรอบเกินอ้างอิง{' +1 (กล้องหลุดอาจแบ่งรอบ)' if exp['outage'] else ''} (กันนับซ้ำ/นับจากภาพกระตุก; ได้ {reps}, อ้างอิง {ref})",
+             reps <= ref + (1 if exp["outage"] else 0)),
             ("camera_lost/camera_ok ครบคู่" if exp["outage"] else "ไม่มี camera_lost", (lost >= 1 and lost == back) if exp["outage"] else lost == 0),
         ]
         bad = [c for c, v in checks if not v]

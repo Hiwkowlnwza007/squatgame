@@ -45,16 +45,20 @@ def main():
     workers = int(sys.argv[3]) if len(sys.argv) > 3 else 3
     jobs = []
     import hashlib
-    seen = {}                                                     # md5 → ไฟล์แรก: คลิป good/bad ที่ไบต์เหมือนกันจะทำให้ป้ายขัดกัน (พบ subject_003 diagonal)
+    cand = []
     for f in sorted(folder.glob("subject_*_squat_*_*.mp4")):
-        h = hashlib.md5(f.read_bytes()).hexdigest()
-        if h in seen:
-            print(f"ข้าม {f.name}: ไฟล์เหมือน {seen[h]} ทุกไบต์ (ป้ายขัดกัน)", flush=True)
-            continue
-        seen[h] = f.name
         m = re.match(r"subject_(\d+)_squat_(good|bad)_(front|side|diagonal)\.mp4", f.name)
-        if m and m.group(3) in views and m.group(3) in MODE_FOR_VIEW:
-            jobs.append((f, MODE_FOR_VIEW[m.group(3)]))
+        if m and m.group(3) in views and m.group(3) in MODE_FOR_VIEW:       # กรองมุมก่อนค่อยคำนวณ md5
+            cand.append((f, m.group(2)))
+    groups = {}                                                   # md5 → [(ไฟล์, ป้าย)] : ไฟล์ไบต์เหมือนกันแต่ป้ายต่างกัน = ป้ายขัดกัน ไม่รู้ว่าอันไหนถูก
+    for f, label in cand:
+        groups.setdefault(hashlib.md5(f.read_bytes()).hexdigest(), []).append((f, label))
+    for items in groups.values():
+        if len({lb for _, lb in items}) > 1:
+            print("ข้าม " + ", ".join(f.name for f, _ in items) + ": ไฟล์เหมือนกันทุกไบต์แต่ป้ายขัดกัน (ข้ามทั้งกลุ่ม)", flush=True)
+            continue
+        for f, _ in items[:1]:                                    # ป้ายเดียวกันซ้ำ → เก็บไฟล์เดียว
+            jobs.append((f, MODE_FOR_VIEW["diagonal"]))
     print(f"{len(jobs)} คลิป, {workers} โปรเซส", flush=True)
     results = []
     with Pool(workers) as pool:

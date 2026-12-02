@@ -212,6 +212,12 @@ def main():
             return False
         except ValueError:
             return True
+    keep = dict(sc.TH)
+    try:
+        sc.use_profile("xyz")
+    except ValueError:
+        pass
+    ok &= check("use_profile มุมผิด → โยน ValueError แต่ TH ไม่ถูกล้างทิ้ง", sc.TH == keep and len(sc.TH) > 0)
     ok &= check("th_for / Calibrator: มุมที่ถูกเอาออกหรือพิมพ์ผิดโยน ValueError (ไม่ถอยไปเกณฑ์ผสมเงียบๆ), None = oblique",
                 raises(sc.th_for, "front") and raises(sc.th_for, "xyz") and raises(sc.Calibrator, "front_side")
                 and sc.th_for(None) == sc.th_for("oblique"))
@@ -219,9 +225,25 @@ def main():
     def fd_at(t, rel):
         return sc.FrameData(t, np.zeros((33, 3)), np.ones(33), rel, None)
     trk = sc.RepTracker()
-    seq = [(0.0, 1.0), (0.1, 1.0), (0.2, 0.9), (0.3, 0.5), (0.36, 0.5), (0.5, 0.85), (0.6, 1.0), (0.7, 1.0)]
-    got = [trk.update(fd_at(t, r), t) for t, r in seq]
-    ok &= check("ย่อลึกเร็ว (2 เฟรม ห่าง 0.06 วิ ต่ำกว่า 0.65) ยังนับเป็น 1 รอบ", trk.rep_count == 1, str(trk.rep_count))
+    seq = [(0.0, 1.0), (0.1, 1.0), (0.2, 0.95), (0.3, 0.8), (0.4, 0.5), (0.46, 0.5), (0.6, 0.75), (0.7, 0.9), (0.8, 1.0), (0.9, 1.0)]
+    for t, r in seq:
+        trk.update(fd_at(t, r), t)
+    ok &= check("ย่อลึกที่กล้องสุ่มเห็นแค่ 2 เฟรม (ห่าง 0.06 วิ ต่ำกว่า 0.65) แต่รอบยาวพอ ยังนับเป็น 1 รอบ", trk.rep_count == 1, str(trk.rep_count))
+    for fps in (30, 10):                                          # กระตุก 2 เฟรมแล้วกลับ ต้องไม่นับเป็นรอบ (reviewer ข้อ 1)
+        trj = sc.RepTracker()
+        dt = 1.0 / fps
+        tt = 0.0
+        rejected = []
+        for i in range(int(2 * fps)):
+            trj.update(fd_at(tt, 1.0), tt); tt += dt
+        for r in (0.5, 0.5):
+            trj.update(fd_at(tt, r), tt); tt += dt
+        for i in range(int(2 * fps)):
+            trj.update(fd_at(tt, 1.0), tt); tt += dt
+            if trj.last_reject:
+                rejected.append(trj.last_reject)
+                trj.last_reject = None
+        ok &= check(f"กระตุก 2 เฟรมที่ {fps} fps แล้วกลับ → ไม่นับรอบ (ถูกปฏิเสธ too_short)", trj.rep_count == 0 and "too_short" in rejected, f"{trj.rep_count} {rejected}")
     trk2 = sc.RepTracker()
     seq2 = [(0.0, 1.0), (0.1, 1.0), (0.2, 0.9), (0.3, 0.75), (0.36, 0.75), (0.5, 0.85), (0.6, 1.0), (0.7, 1.0)]
     for t, r in seq2:
