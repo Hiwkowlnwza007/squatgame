@@ -49,16 +49,16 @@ def main():
     for f in sorted(folder.glob("subject_*_squat_*_*.mp4")):
         m = re.match(r"subject_(\d+)_squat_(good|bad)_(front|side|diagonal)\.mp4", f.name)
         if m and m.group(3) in views and m.group(3) in MODE_FOR_VIEW:       # กรองมุมก่อนค่อยคำนวณ md5
-            cand.append((f, m.group(2)))
+            cand.append((f, m.group(2), m.group(3)))
     groups = {}                                                   # md5 → [(ไฟล์, ป้าย)] : ไฟล์ไบต์เหมือนกันแต่ป้ายต่างกัน = ป้ายขัดกัน ไม่รู้ว่าอันไหนถูก
-    for f, label in cand:
-        groups.setdefault(hashlib.md5(f.read_bytes()).hexdigest(), []).append((f, label))
+    for f, label, view in cand:
+        groups.setdefault(hashlib.md5(f.read_bytes()).hexdigest(), []).append((f, label, view))
     for items in groups.values():
-        if len({lb for _, lb in items}) > 1:
-            print("ข้าม " + ", ".join(f.name for f, _ in items) + ": ไฟล์เหมือนกันทุกไบต์แต่ป้ายขัดกัน (ข้ามทั้งกลุ่ม)", flush=True)
+        if len({lb for _, lb, _ in items}) > 1:
+            print("ข้าม " + ", ".join(f.name for f, _, _ in items) + ": ไฟล์เหมือนกันทุกไบต์แต่ป้ายขัดกัน (ข้ามทั้งกลุ่ม)", flush=True)
             continue
-        for f, _ in items[:1]:                                    # ป้ายเดียวกันซ้ำ → เก็บไฟล์เดียว
-            jobs.append((f, MODE_FOR_VIEW["diagonal"]))
+        for f, _, view in items[:1]:                              # ป้ายเดียวกันซ้ำ → เก็บไฟล์เดียว
+            jobs.append((f, MODE_FOR_VIEW[view]))
     print(f"{len(jobs)} คลิป, {workers} โปรเซส", flush=True)
     results = []
     with Pool(workers) as pool:
