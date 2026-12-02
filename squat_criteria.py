@@ -42,6 +42,8 @@ DOWN_LEVEL = 0.80        # ต่ำกว่านี้ถือว่าเ�
 UP_LEVEL = 0.93          # สูงกว่านี้ถือว่ายืนขึ้นแล้ว
 DESCENT_START_LEVEL = 0.95   # จุดเริ่มการลง (ย้อนหาในช่วงก่อนย่อ)
 MIN_DOWN_S = 0.10          # ต่ำกว่า DOWN_LEVEL ต่อเนื่องกี่วินาทีถึงนับว่าเริ่มย่อ (≈3 เฟรมที่ 30 fps)
+FAST_DOWN_LEVEL = 0.65     # ต่ำกว่านี้ ≥2 เฟรมติด = ย่อลึกจริง นับเริ่มย่อได้ทันทีแม้ช่วงเวลาสั้นกว่า MIN_DOWN_S
+                           # (กล้องสดทิ้งเฟรม → ท่าย่อเร็วถูกสุ่มเห็นแค่ 2 เฟรม ช่วง <0.1 วิ แล้วรอบหายเงียบ; ค่าตั้งต้น ยังไม่ได้จูนกับคนจริง)
 MIN_REP_GAP_S = 0.8
 LOST_S = 0.5             # ตรวจจับตัวไม่ได้ต่อเนื่องเกินกี่วินาที = tracking_lost (≈15 เฟรมที่ 30 fps)
 MAX_GAP_S = 1.0          # ช่องว่างระหว่างเฟรมเกินนี้ (กล้องหลุด/ค้าง) = ทิ้งรอบที่กำลังนับ
@@ -86,11 +88,6 @@ TH = {
 # ยังเป็นค่าประมาณจากข้อมูลที่ตั้งกล้องไม่เหมือนเดโม → ต้องจูนใหม่ด้วยคลิปที่ตั้งกล้องแบบเดโม (TUNING.md)
 TH_STRICT = dict(TH)
 TH_MODE = {
-    "front": {
-        "head_down_deg": 100.0,            # มุมหน้าตรงวัดแกน fwd ไม่ได้ (ความเชื่อถือ low อยู่แล้ว) → แทบปิด
-        "torso_lean_deg": 60.0, "heel_lift_m": 0.05, "ascent_lean_gain_deg": 26.0,
-        "descent_min_s": 0.40, "ascent_min_s": 0.35, "depth_hip_above_knee_m": 0.10,
-    },
     "oblique": {
         # head: วัดเทียบลำตัวแล้ว (เดิมเทียบแนวดิ่ง ลำตัวโน้มก็นับเป็นก้มหน้า จึงเคยต้องผ่อนถึง 60°) — P90 ท่าถูก = 34°
         "head_down_deg": 35.0, "torso_side_deg": 40.0, "hip_tilt_m": 0.06, "hip_shift_m": 0.185,
@@ -101,10 +98,19 @@ TH_MODE = {
 _ACTIVE_PROFILE = {"mode": None}
 
 
+def _check_mode(mode: str | None) -> str:
+    """เหลือมุมกล้องเดียว (oblique): None → oblique, ชื่อมุมที่ถูกเอาออก/พิมพ์ผิด → ValueError (ไม่ถอยไปใช้เกณฑ์ผสมเงียบๆ)"""
+    if mode is None:
+        return "oblique"
+    if mode not in TH_MODE:
+        raise ValueError(f"ไม่รู้จักมุมกล้อง {mode!r} — ใช้ได้เฉพาะ {sorted(TH_MODE)}")
+    return mode
+
+
 def th_for(mode: str | None) -> dict:
     """ค่าเกณฑ์ที่ใช้จริงของโหมดกล้องนั้น (ไม่แตะ TH ส่วนกลาง)"""
     d = dict(TH_STRICT)
-    d.update(TH_MODE.get(mode or "", {}))
+    d.update(TH_MODE[_check_mode(mode)])
     return d
 
 
@@ -115,16 +121,13 @@ def use_profile(mode: str | None) -> None:
         TH.update(th_for(mode))
         _ACTIVE_PROFILE["mode"] = mode
 
-# ความเชื่อถือของแต่ละแกนในแต่ละโหมดกล้อง (ประเมินเบื้องต้น ต้องยืนยันด้วยการทดลองเทียบมุม)
-# front: เห็นซ้าย-ขวา/ขึ้นลงชัด แต่ความลึก (fwd) จาก z ไม่แน่นอน
-# oblique: ตัวเลือกหลักเมื่อมีกล้องตัวเดียว ทุกแกนปานกลาง ยกเว้น up
-# front_side: ใช้กับคลิป 2 ไฟล์ซิงก์กันเท่านั้น — **ยังไม่ได้เขียนส่วนรวมภาพ 2 กล้อง** จึงเอาออกจากตัวเลือกของ
-#   squat_detector.py แล้ว (เดิมเลือกได้กับกล้องตัวเดียว แล้วแกน fwd ได้ความเชื่อถือ high เกินจริง) ห้ามใช้กับกล้องตัวเดียว
+# ความเชื่อถือของแต่ละแกน (ประเมินเบื้องต้น ต้องยืนยันด้วยการทดลองเทียบมุม)
+# โปรเจกต์ใช้มุมเดียวคือ oblique (กล้องเฉียง 30-45° ตัวเดียว) — โหมด front / front_side ถูกเอาออกแล้ว
+# (ตัดสินใจ 2026-12-02: ลดขอบเขตให้ทดสอบ/จูนได้ทัน; ถ้าจะเพิ่มมุมใหม่ ต้องมีคลิปทดลองก่อน)
+# oblique: ทุกแกนปานกลาง ยกเว้น up
 CONF_RANK = {"low": 0, "medium": 1, "high": 2}
 AXIS_QUALITY = {
-    "front":      {"lat": "high",   "up": "high", "fwd": "low"},
     "oblique":    {"lat": "medium", "up": "high", "fwd": "medium"},
-    "front_side": {"lat": "high",   "up": "high", "fwd": "high"},
 }
 
 FOOT_EDGE_Y = 0.97       # จุดเท้าอยู่ลึกกว่านี้ (สัดส่วนความสูงภาพ) = เท้าหลุด/ชิดขอบภาพ → ข้อ 7 เชื่อถือต่ำ
@@ -407,7 +410,7 @@ class Calibrator:
     ท่ากางแขนใช้เป็น "สัญญาณเริ่ม" ได้ (ดู body_control.py) แต่เท้าต้องอยู่ท่าเตรียมสควอช"""
 
     def __init__(self, mode: str = "oblique"):
-        self.mode = mode
+        self.mode = _check_mode(mode)
         self.samples: list[RawFrame] = []
         self.message = "ยืนนิ่งในท่าเตรียมสควอช"
         self.baseline: Baseline | None = None
@@ -593,7 +596,7 @@ class RepTracker:
             if self._down_since is None:
                 self._down_since, self._down_n = t, 0
             self._down_n += 1
-            if t - self._down_since >= MIN_DOWN_S and self._down_n >= 2:
+            if self._down_n >= 2 and (t - self._down_since >= MIN_DOWN_S or fd.rel < FAST_DOWN_LEVEL):
                 self.phase = "DOWN"
                 # ย้อนหาจุดเริ่มลง: เฟรมล่าสุดที่ยังสูงกว่า DESCENT_START_LEVEL
                 # ถ้าไม่มี (สควอชต่อเนื่อง ยืนขึ้นไม่สุดระหว่างรอบ) ใช้เฟรมล่าสุดที่ "ยืนขึ้นแล้ว" (> UP_LEVEL) แทน
@@ -639,7 +642,7 @@ class RepTracker:
 # ตัวช่วยของเกณฑ์
 # ---------------------------------------------------------------------------
 def _conf(mode: str, *axes: str) -> str:
-    q = AXIS_QUALITY.get(mode, AXIS_QUALITY["oblique"])
+    q = AXIS_QUALITY[_check_mode(mode)]
     return min((q[a] for a in axes), key=lambda c: CONF_RANK[c])
 
 

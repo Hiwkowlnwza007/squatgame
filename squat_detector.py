@@ -5,7 +5,7 @@
 
 รัน:
   กล้องสด : .venv\\Scripts\\python.exe squat_detector.py --source 0 --mode oblique --udp 127.0.0.1:5005
-  ทดสอบคลิป: .venv\\Scripts\\python.exe squat_detector.py --source testclips/mendeley/subject_003_squat_good_front.mp4 --auto-baseline --headless
+  ทดสอบคลิป: .venv\\Scripts\\python.exe squat_detector.py --source testclips/mendeley/subject_002_squat_good_diagonal.mp4 --auto-baseline --headless
 ปุ่มลัดตอนพัฒนา: Q ออก, C Calibrate ใหม่, S เริ่มเลย, SPACE พัก/เล่นต่อ
 
 ผลที่ส่งเกม: JSON 1 บรรทัดต่อ 1 event ทาง stdout (และ UDP ถ้าใส่ --udp) — ดูรูปแบบใน PROTOCOL.md
@@ -305,10 +305,7 @@ class App:
             if not 1 <= n <= len(steps):
                 return False
             self.active_checks, self.last_rep = steps[n - 1]["check_ids"], None
-            ev = {"type": "tutorial_step", **steps[n - 1], "t": round(t, 3)}
-            if self.mode == "front":                          # หน้าตรงวัดศีรษะ/หน้าแข้ง/ลำตัวโน้มไม่ได้ → ขั้นสอนจะได้ unmeasured เสมอ
-                ev["warning"] = "โหมดกล้อง front วัดบางข้อไม่ได้ (ผ่านขั้นสอนไม่ได้) ให้ใช้ --mode oblique"
-            self.out.emit(ev)
+            self.out.emit({"type": "tutorial_step", **steps[n - 1], "t": round(t, 3)})
             return True
         if cmd == "set_checks":
             ids = sc.normalize_check_ids(args.get("ids"))
@@ -657,8 +654,8 @@ def make_source(args):
 def build_parser():
     ap = argparse.ArgumentParser()
     ap.add_argument("--source", default="0", help="เลขกล้อง หรือพาธคลิป")
-    # front_side ถูกเอาออก: ยังไม่ได้ทำส่วนรวมภาพ 2 กล้อง (ใช้กล้องตัวเดียวแล้วได้ความเชื่อถือเกินจริง)
-    ap.add_argument("--mode", default="oblique", choices=["front", "oblique"])
+    # เหลือมุมเดียวคือ oblique (กล้องเฉียง 30-45°) — เก็บ --mode ไว้ให้สคริปต์เดิมที่ส่ง --mode oblique ยังรันได้
+    ap.add_argument("--mode", default="oblique", choices=["oblique"], help="มีมุมเดียว: oblique")
     ap.add_argument("--udp", default=None, help="host:port ที่ส่ง event ให้เกม (เช่น 127.0.0.1:5005)")
     ap.add_argument("--headless", action="store_true", help="ไม่เปิดหน้าต่าง (ทดสอบกับคลิป)")
     ap.add_argument("--auto-baseline", action="store_true", help="(เฉพาะคลิป) หาค่าฐานจากคลิปเอง ข้ามเมนู/Calibrate")

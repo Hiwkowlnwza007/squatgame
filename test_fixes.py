@@ -193,15 +193,42 @@ def main():
         cmds = sd.read_commands(srv)
         ok &= check("อ่านคำสั่ง UDP ได้ทั้ง JSON/ข้อความ และไม่รับคำสั่งแปลก", s is None and cmds == ["pause", "quit"], str(cmds))
 
-    # 11) front_side ถูกเอาออกจากตัวเลือก
+    # 11) เหลือมุมกล้อง oblique มุมเดียว: front / front_side ใช้ไม่ได้ ส่วน oblique ยังใช้ได้
     import contextlib
-    try:
-        with contextlib.redirect_stderr(io.StringIO()):          # ไม่ต้องพิมพ์ข้อความ usage ของ argparse
-            sd.build_parser().parse_args(["--mode", "front_side"])
-        rejected = False
-    except SystemExit:
-        rejected = True
-    ok &= check("--mode front_side ใช้ไม่ได้แล้ว (ยังไม่มีส่วนรวม 2 กล้อง)", rejected)
+
+    def mode_rejected(m):
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):      # ไม่ต้องพิมพ์ข้อความ usage ของ argparse
+                sd.build_parser().parse_args(["--mode", m])
+            return False
+        except SystemExit:
+            return True
+    ok &= check("--mode front / front_side ใช้ไม่ได้แล้ว, --mode oblique และค่าเริ่มต้นใช้ได้",
+                mode_rejected("front") and mode_rejected("front_side") and not mode_rejected("oblique")
+                and sd.build_parser().parse_args([]).mode == "oblique")
+    def raises(fn, *a):
+        try:
+            fn(*a)
+            return False
+        except ValueError:
+            return True
+    ok &= check("th_for / Calibrator: มุมที่ถูกเอาออกหรือพิมพ์ผิดโยน ValueError (ไม่ถอยไปเกณฑ์ผสมเงียบๆ), None = oblique",
+                raises(sc.th_for, "front") and raises(sc.th_for, "xyz") and raises(sc.Calibrator, "front_side")
+                and sc.th_for(None) == sc.th_for("oblique"))
+    # ท่าย่อเร็วที่กล้องสุ่มเห็นแค่ 2 เฟรม (ช่วง <MIN_DOWN_S) ต้องไม่หายเงียบ
+    def fd_at(t, rel):
+        return sc.FrameData(t, np.zeros((33, 3)), np.ones(33), rel, None)
+    trk = sc.RepTracker()
+    seq = [(0.0, 1.0), (0.1, 1.0), (0.2, 0.9), (0.3, 0.5), (0.36, 0.5), (0.5, 0.85), (0.6, 1.0), (0.7, 1.0)]
+    got = [trk.update(fd_at(t, r), t) for t, r in seq]
+    ok &= check("ย่อลึกเร็ว (2 เฟรม ห่าง 0.06 วิ ต่ำกว่า 0.65) ยังนับเป็น 1 รอบ", trk.rep_count == 1, str(trk.rep_count))
+    trk2 = sc.RepTracker()
+    seq2 = [(0.0, 1.0), (0.1, 1.0), (0.2, 0.9), (0.3, 0.75), (0.36, 0.75), (0.5, 0.85), (0.6, 1.0), (0.7, 1.0)]
+    for t, r in seq2:
+        trk2.update(fd_at(t, r), t)
+    ok &= check("ย่อตื้น (0.75 แค่ 2 เฟรมสั้นๆ) ไม่นับเป็นรอบ — กันสัญญาณรบกวน", trk2.rep_count == 0, str(trk2.rep_count))
+    ok &= check("เหลือเฉพาะโปรไฟล์ oblique (TH_MODE / AXIS_QUALITY)",
+                list(sc.TH_MODE) == ["oblique"] and list(sc.AXIS_QUALITY) == ["oblique"])
 
     # 12) ผลตรวจรอบ 2 (reviewer) — แต่ละเคสคือบั๊กที่ยืนยันแล้วก่อนแก้
     # 12.1 คลิปเก่าถูกล้างตอนเริ่มเซสชัน (ไม่เก็บภาพผู้เล่นข้ามเซสชัน) และไม่ลบไฟล์อื่น
@@ -626,14 +653,10 @@ def main():
                 sc.step_status([R(3, True, "medium")], [], fwd_known=False) == ("unmeasured", [3])
                 and sc.step_status([R(3, True, "medium")], [], fwd_known=True)[0] == "passed")
     with tempfile.TemporaryDirectory() as tmp:
-        app = make_app(tmp, ("--mode", "front"))
-        app.command("tutorial_step", 1.0, {"step": 2})
-        ev = [e for e in app.out.log if e["type"] == "tutorial_step"]
-        ok &= check("tutorial_step ในโหมด front → มี warning ว่าผ่านขั้นสอนไม่ได้", ev and "front" in ev[0].get("warning", ""), str(ev))
         app2 = make_app(tmp)
         app2.command("tutorial_step", 1.0, {"step": 2})
         ev2 = [e for e in app2.out.log if e["type"] == "tutorial_step"]
-        ok &= check("tutorial_step ในโหมด oblique → ไม่มี warning", ev2 and "warning" not in ev2[0])
+        ok &= check("tutorial_step → ไม่มี warning (เหลือโหมด oblique โหมดเดียว)", ev2 and "warning" not in ev2[0])
 
     print("\nผลรวม:", "ผ่านทั้งหมด" if ok else "มีข้อไม่ผ่าน")
     sys.exit(0 if ok else 1)

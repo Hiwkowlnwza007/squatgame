@@ -68,7 +68,7 @@ def main():
                 continue
             p = GOOD_PCT if d == "high" else 100 - GOOD_PCT
             sug = float(np.percentile(g, p))
-            cur = sc.th_for({'front': 'front', 'diagonal': 'oblique'}.get(view, view))[k]
+            cur = sc.th_for('oblique')[k]
             hit = lambda arr, th: 100 * np.mean([(v > th) if d == "high" else (v < th) for v in arr]) if arr else float("nan")
             a = auc(g, b, d) if b else float("nan")
             suggestions[view][k] = {"suggest": round(sug, 4), "good_flag_pct": round(hit(g, sug), 1),

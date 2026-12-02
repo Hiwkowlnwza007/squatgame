@@ -3,7 +3,7 @@
 ตั้งชื่อไฟล์คลิป (ในโฟลเดอร์เดียว ถ่ายมุมกล้องเดียวกัน กล้องตั้งนิ่ง):
     good_<อะไรก็ได้>.mp4        = ท่าถูกทุกข้อ
     bad<ID>_<อะไรก็ได้>.mp4     = ตั้งใจทำผิดข้อ <ID> (1-10) เช่น bad5_knee_p1.mp4 (เข่าหุบ)
-ใช้: .venv\\Scripts\\python.exe tune_report.py <โฟลเดอร์คลิป> [front|oblique]
+ใช้: .venv\\Scripts\\python.exe tune_report.py <โฟลเดอร์คลิป> [oblique]
 """
 import sys as _sys
 try:  # Windows ภาษาไทยใช้ cp874 พิมพ์ "→" "°" ไม่ได้ตอนส่ง stdout ต่อ → บังคับ UTF-8

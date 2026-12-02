@@ -1,7 +1,7 @@
 """eval_dataset.py — รันเกณฑ์กับชุดคลิปที่ติดป้าย good/bad (ชื่อไฟล์ subject_XXX_squat_<good|bad>_<front|side|diagonal>.mp4)
 แล้วสรุป "อัตราที่แต่ละข้อถูกจับว่าผิด" แยกท่าถูก/ท่าผิด ต่อมุมกล้อง
 
-ใช้: .venv\\Scripts\\python.exe eval_dataset.py testclips\\mendeley front,diagonal [workers]
+ใช้: .venv\\Scripts\\python.exe eval_dataset.py testclips\\mendeley diagonal [workers]
 ผล: eval_results.json (เก็บรอบละบรรทัด ใช้ต่อกับ tune_report/วิเคราะห์เพิ่ม) + ตารางสรุปบนหน้าจอ
 
 ข้อควรระวัง: ป้าย "bad" ของชุดข้อมูลหมายถึง "ท่าผิดโดยรวม" ไม่ได้ระบุว่าผิดข้อไหน → ใช้ดูว่ามีข้อไหนแยกสองกลุ่มได้บ้าง
@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-MODE_FOR_VIEW = {"front": "front", "diagonal": "oblique", "side": "front_side"}   # side ใช้เปรียบเทียบเท่านั้น
+MODE_FOR_VIEW = {"diagonal": "oblique"}   # เหลือมุมเฉียงมุมเดียว (หน้าตรง/ข้าง ถูกเอาออกจากโปรเจกต์แล้ว)
 
 
 def work(args):
@@ -41,12 +41,19 @@ def work(args):
 
 def main():
     folder = Path(sys.argv[1])
-    views = (sys.argv[2] if len(sys.argv) > 2 else "front,diagonal").split(",")
+    views = (sys.argv[2] if len(sys.argv) > 2 else "diagonal").split(",")
     workers = int(sys.argv[3]) if len(sys.argv) > 3 else 3
     jobs = []
+    import hashlib
+    seen = {}                                                     # md5 → ไฟล์แรก: คลิป good/bad ที่ไบต์เหมือนกันจะทำให้ป้ายขัดกัน (พบ subject_003 diagonal)
     for f in sorted(folder.glob("subject_*_squat_*_*.mp4")):
+        h = hashlib.md5(f.read_bytes()).hexdigest()
+        if h in seen:
+            print(f"ข้าม {f.name}: ไฟล์เหมือน {seen[h]} ทุกไบต์ (ป้ายขัดกัน)", flush=True)
+            continue
+        seen[h] = f.name
         m = re.match(r"subject_(\d+)_squat_(good|bad)_(front|side|diagonal)\.mp4", f.name)
-        if m and m.group(3) in views:
+        if m and m.group(3) in views and m.group(3) in MODE_FOR_VIEW:
             jobs.append((f, MODE_FOR_VIEW[m.group(3)]))
     print(f"{len(jobs)} คลิป, {workers} โปรเซส", flush=True)
     results = []

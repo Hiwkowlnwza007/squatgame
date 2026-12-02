@@ -8,7 +8,7 @@ Branch: `mediapipe` · ตัวตรวจท่า "ส่ง event ให้
 3. **event ใหม่ `rep_rejected`** — ผู้เล่นย่อแล้วแต่รอบไม่นับ มี `message` ภาษาไทยให้โชว์ (ไม่หักเลือด ไม่นับครั้ง)
 4. **(ไม่บังคับ) เกมสั่ง Python ได้แล้ว**: รันด้วย `--cmd-port 5006 --turn-end-s 0` แล้วส่ง UDP `pause` / `resume` / `next_turn` / `start` / `recalibrate` / `quit` ไปที่ `127.0.0.1:5006` → เกมคุมจังหวะเทิร์นเองได้ (เดิม Python ข้ามเทิร์นเองหลัง 8 วิ) ไม่ใส่ = เหมือนเดิม
 5. **(ไม่บังคับ) โหมดสอนทีละข้อ**: ส่ง UDP JSON `{"cmd":"tutorial_step","step":N}` (N=1..10 = ตรวจข้อ 1..N) ไปที่ `--cmd-port`; `get_tutorial` ขอข้อความสอนทั้ง 10 ขั้น; `rep` จะนับเฉพาะข้อที่เลือก และมี `step_status` (`passed`/`failed`/`unmeasured`) ไว้ตัดสินผ่านขั้นสอน (ใช้กับ `--no-turns`) ดูหัวข้อ "โหมดสอน" ใน `PROTOCOL.md`; ข้อความ `detail` ใน `rep`/คลิปเป็นคำธรรมดาแล้ว (ข้อความองศาเดิมอยู่ที่ `detail_tech`) — Python ให้ข้อความ/ผลตรวจ ส่วนแอนิเมชันสอนโชว์ท่า Unity ทำเอง
-5. `--mode front_side` ถูกเอาออก (ใช้ `oblique` หรือ `front`)
+5. เหลือมุมกล้องเดียวคือ `oblique` (กล้องเฉียง 30-45°) — `--mode front` / `front_side` ถูกเอาออกแล้ว
 6. แก้บั๊ก: event `rep` หายถ้าเกมเปิด Python แล้วอ่าน stdout (เครื่องภาษาไทย) — ตอนนี้ UDP ส่งก่อนเสมอ
 7. **(แนะนำ) เกมคุมเทิร์น/ดาเมจเอง → รันด้วย `--no-turns`**: Python แค่จับท่าแล้วส่ง `rep` ทุกครั้งที่ผู้เล่นสควอชจบ (ไม่มี `turn_end`/สถานะ TURN_END ไม่ข้ามเทิร์นเอง) เกมจับคู่กับตาบอส บันทึกผลเอง แล้วตอนจบเกมอ่าน `clips/index.json` โชว์คลิป
 8. **event ใหม่ `calib_status`** (ระหว่าง Calibrate: `message` ไทยบอกผู้เล่นว่าต้องทำอะไร + `progress`) และ **`rep_rejected` reason `interrupted`** (ย่อแล้วแต่ถูกพัก/มองไม่เห็นตัว/กล้องหลุดกลางรอบ — ปิดท้าย `rep_start`); โปรแกรม**ลบ `rep*.mp4` เก่า**ตอนเปิด; `summary` ไม่มี NaN แล้ว
@@ -53,7 +53,7 @@ py -3.12 -m venv .venv
 .venv\Scripts\python.exe squat_detector.py --source testclips\mixkit_52117.mp4 --auto-baseline --headless --quiet --no-turns --udp 127.0.0.1:5005
 ```
 หน้าต่าง 1 จะพิมพ์ `REP #n correct=… ` (คลิป Mixkit เป็นท่าถูก จึง**ไม่มีคลิปผิด** ใช้เช็คว่า event มาถึงเท่านั้น)
-**อยากเห็นรอบผิด + คลิปสโลว์:** `.venv\Scripts\python.exe fetch_dataset.py 3` แล้วใช้ `--source testclips\mendeley\subject_003_squat_bad_front.mp4` → คลิปอยู่ใน `clips\` + `clips\index.json` · รายละเอียดเต็มดู `README.md`
+**อยากเห็นรอบผิด + คลิปสโลว์:** `.venv\Scripts\python.exe fetch_dataset.py 3` แล้วใช้ `--source testclips\mendeley\subject_002_squat_bad_diagonal.mp4` → คลิปอยู่ใน `clips\` + `clips\index.json` · รายละเอียดเต็มดู `README.md`
 
 ## ที่ต้องคุยกัน
 - UDP พอไหม หรืออยากได้ **WebSocket**

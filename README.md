@@ -47,7 +47,7 @@
 
 **4. ลองโดยไม่ต้องมีกล้อง:** ใช้คลิปแทนกล้องได้ ส่ง event ให้เกมเหมือนกัน
 ```
-.venv\Scripts\python.exe squat_detector.py --source testclips\mendeley\subject_003_squat_good_front.mp4 --auto-baseline --headless --udp 127.0.0.1:5005
+.venv\Scripts\python.exe squat_detector.py --source testclips\mendeley\subject_002_squat_good_diagonal.mp4 --auto-baseline --headless --udp 127.0.0.1:5005
 ```
 (ต้องดึงคลิปก่อนด้วย `fetch_dataset.py` หรือใช้คลิปของคุณเอง; `--loop` เล่นวน)
 
@@ -56,7 +56,7 @@
 2. ได้คลิปทดสอบ 2 ทาง: (ก) คลิป Mixkit มีใน repo แล้วที่ `testclips/mixkit_52117.mp4` (เป็นท่าถูก ใช้เช็คการนับ/ส่ง event ได้ ไม่มีคลิปผิด และไม่ใช่กล้องตั้งนิ่ง; `mixkit_52082` ใช้ไม่ได้ เห็นตัวไม่พอหา baseline) หรือ (ข) ดึงชุดข้อมูลสควอช: `.venv\Scripts\python.exe fetch_dataset.py 3` (โหลดราว 1–2 นาที ได้ใน `testclips\mendeley\`)
 3. **หน้าต่างที่ 1** (ตัวรับแทนเกม): `.venv\Scripts\python.exe udp_listen.py 5005`
 4. **หน้าต่างที่ 2** (ตัวตรวจท่า เล่นคลิปแทนกล้อง):
-   `.venv\Scripts\python.exe squat_detector.py --source testclips\mendeley\subject_003_squat_bad_front.mp4 --auto-baseline --headless --quiet --no-turns --udp 127.0.0.1:5005`
+   `.venv\Scripts\python.exe squat_detector.py --source testclips\mendeley\subject_002_squat_bad_diagonal.mp4 --auto-baseline --headless --quiet --no-turns --udp 127.0.0.1:5005`
 5. หน้าต่างที่ 1 จะพิมพ์ `REP #n correct=... quality=... ข้อที่ผิด=[...]`, `CLIP ...` ส่วนคลิปที่ผิดอยู่ที่ `clips\` พร้อม `clips\index.json`
 6. ตัวอย่าง JSON จริงของทุก event: รันข้อ 4 โดยไม่ใส่ `--quiet` ดูที่ stdout หรือดู `PROTOCOL.md`
 7. ถ้าเกมเขียนฝั่งรับเสร็จ ให้เปลี่ยนจากข้อ 3 เป็นเกมฟังพอร์ต 5005 แทน; ใส่ `--loop` เพื่อเล่นคลิปวนไม่หยุด
@@ -72,7 +72,7 @@
 ### โค้ดหลัก
 | ไฟล์ | หน้าที่ |
 |---|---|
-| `squat_detector.py` | **โปรแกรมหลัก** อ่านกล้อง/คลิป รันสถานะเกม ส่ง event (UDP + stdout) เขียน `clips/index.json` ตัวเลือก: `--source` `--mode` (`oblique`/`front`) `--udp` `--cmd-port` (รับคำสั่งจากเกม) `--no-turns` (เกมคุมเทิร์นเอง) `--turn-end-s` `--clip-style` (`video`/`skeleton`) `--clips-dir` `--headless` `--loop` ดู `--help` |
+| `squat_detector.py` | **โปรแกรมหลัก** อ่านกล้อง/คลิป รันสถานะเกม ส่ง event (UDP + stdout) เขียน `clips/index.json` ตัวเลือก: `--source` `--mode` (`oblique` เท่านั้น) `--udp` `--cmd-port` (รับคำสั่งจากเกม) `--no-turns` (เกมคุมเทิร์นเอง) `--turn-end-s` `--clip-style` (`video`/`skeleton`) `--clips-dir` `--headless` `--loop` ดู `--help` |
 | `squat_criteria.py` | **เกณฑ์ตรวจท่า 10 ข้อ** (1 ข้อ = 1 ฟังก์ชัน `check_XX`), Calibrate, ตัวนับรอบ, ตัดสินคุณภาพ (`rep_quality`), สร้างข้อมูลของ event `rep` (`rep_payload`), ค่าเกณฑ์ `TH` / `TH_MODE`, ข้อความแนะนำ `TIPS_TH` |
 | `clip_recorder.py` | ตัดคลิปรอบที่ผิด: สโลว์ 0.4 เท่า หยุดภาพที่จุดผิด สปอตไลต์ ป้ายและคำอธิบายไทย (ปรับ `SLOW`, `HOLD_S` ที่บนไฟล์) |
 | `sources.py` | แหล่งภาพ: ไฟล์คลิป, กล้องสด (ต่อใหม่เองเมื่อหลุด), กล้องสดจำลอง (`SimLiveSource`) |
