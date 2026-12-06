@@ -153,6 +153,19 @@ def render(a: Cam, b: Cam, tag: str, elapsed: float):
             col = (120, 220, 120) if c["ok"] else ((120, 120, 120) if c["ok"] is None else (255, 110, 110))
             T(x, y, _sym(c), f_s, col)
     T(640, PANEL_H + 34, "OK = ผ่าน | ผิด = ผิด | -- = วัดไม่ได้ | ? = ความเชื่อถือต่ำ (ไม่หักดาเมจ)", f_s, (160, 160, 160))
+    # คู่มือปุ่ม (กดตอนยืนนิ่งก่อนย่อ ป้ายค้างจนกดใหม่) + จำนวนรอบที่ได้ต่อป้าย
+    guide = [("g", "ตั้งใจทำท่าถูก"), ("1", "ตั้งใจผิด: ก้มหน้า"), ("3", "ลำตัวโน้มมาก"), ("4", "สะโพกเอียง"),
+             ("5", "เข่าหุบเข้าใน"), ("6", "หน้าแข้งเอียงมาก"), ("7", "ส้นเท้ายก"), ("8", "ลงเร็วเกิน"),
+             ("9", "ย่อไม่ลึก/ตื้น"), ("0", "ขึ้นเร็วเกิน (ข้อ 10)"), ("n", "ไม่ระบุ"), ("c/q", "Calibrate ใหม่ / จบ")]
+    counts = {}
+    for r in a.reps:
+        counts[r["tag"]] = counts.get(r["tag"], 0) + 1
+    T(640, PANEL_H + 60, "ปุ่ม  →  ความหมาย (นับรอบที่ได้แล้ว)", f_s, (255, 220, 120))
+    for i, (key, desc) in enumerate(guide):
+        tg = "ท่าถูก" if key == "g" else (f"ผิดข้อ {10 if key == '0' else key}" if key.isdigit() else None)
+        n = f"  [{counts.get(tg, 0)} รอบ]" if tg else ""
+        col = (160, 255, 160) if tg is not None and tg == tag else (220, 220, 220)
+        T(640 + (i // 6) * 320, PANEL_H + 84 + (i % 6) * 24, f"{key:>3}  {desc}{n}", f_s, col)
     return cv2.cvtColor(np.array(canvas), cv2.COLOR_RGB2BGR)
 
 
