@@ -28,6 +28,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 import body_control as bc
+import position_hint as ph
 import clip_recorder as cr
 import session as ss
 import squat_criteria as sc
@@ -144,6 +145,9 @@ class App:
         self.mode = args.mode
         self.out = Emitter(args.udp, args.quiet)
         self.tt = ThaiText()
+        self.pos_hint = ph.PositionHint()               # เตือนตำแหน่งยืน (ชิดขอบ/ไกล/เท้าไม่ชัด) ไม่หยุดเกม
+        self.pos_code: str | None = None
+        self.pos_msg = ""
         self.control = bc.BodyControl()
         self.menu = bc.Menu([bc.Button("START", "เริ่มเล่น", 0.30, 0.38, 0.40, 0.14),
                              bc.Button("QUIT", "ออก", 0.30, 0.60, 0.40, 0.14)])
@@ -348,10 +352,25 @@ class App:
         self.out.emit({"type": "command_ok", "cmd": cmd, "t": round(t, 3)})
 
     # ----- ต่อเฟรม -----
+    def _update_position_hint(self, raw, t):
+        """เตือนตำแหน่งยืนเฉพาะตอนเตรียม/Calibrate/เล่น/มองไม่เห็นตัว; ส่ง event position_hint เมื่อเปลี่ยน (code=None = ปกติแล้ว)"""
+        if self.state not in ("PREP", "CALIBRATE", "PLAY", "LOST"):
+            self.pos_hint.reset()
+            res = None
+        elif raw is None or raw.lm is None:
+            return                                           # ไม่เห็นตัว: ใช้ระบบ tracking_lost เดิม คงข้อความเดิมไว้
+        else:
+            res = self.pos_hint.update(raw.lm, raw.vis, t, squatting=(self.tracker.phase == "DOWN"))
+        code = None if res is None else res[0]
+        if code != self.pos_code:
+            self.pos_code, self.pos_msg = code, "" if res is None else res[1]
+            self.out.emit({"type": "position_hint", "code": code, "message": self.pos_msg, "t": round(t, 3)})
+
     def step(self, frame, raw: sc.RawFrame | None, t: float, t_grab: float):
         h, w = frame.shape[:2]
         aspect = w / h
         valid = raw is not None and sc.core_visible(raw.vis)
+        self._update_position_hint(raw, t)
         ctrl = self.control.update(None if raw is None else raw.lm, None if raw is None else raw.vis, t, aspect)
         gesture = ctrl["gesture"]
         if self.state in ("MENU", "PAUSED", "TURN_END") and (self.out.sock):
@@ -542,6 +561,11 @@ class App:
             self._draw_menu(disp, self.pause_menu)
         elif st == "TURN_END":
             self._draw_turn_end(disp)
+        if self.pos_msg and st in ("PREP", "CALIBRATE", "PLAY", "LOST"):      # คำแนะนำตำแหน่งยืน (ไม่หยุดเกม)
+            band = disp.copy()
+            cv2.rectangle(band, (0, h - 64), (w, h - 20), (0, 0, 0), -1)
+            cv2.addWeighted(band, 0.6, disp, 0.4, 0, disp)
+            T(disp, self.pos_msg, (16, h - 60), 26, (0, 200, 255))
         # เคอร์เซอร์
         if st in ("MENU", "PAUSED", "TURN_END") and ctrl["pointer"]["active"]:
             p = ctrl["pointer"]

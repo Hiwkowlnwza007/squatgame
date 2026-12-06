@@ -25,7 +25,7 @@ import squat_detector as sd
 
 KNOWN = {"state", "pointer", "gesture", "calib_status", "calibrated", "rep_start", "rep", "rep_rejected",
          "clip_ready", "turn_end", "tracking_lost", "camera_lost", "camera_ok", "error", "summary",
-         "command_ok", "command_ignored"}
+         "command_ok", "command_ignored", "position_hint"}
 REP_FIELDS = {"rep_id": int, "correct": bool, "quality": str, "damage": (int, float), "t_start_s": (int, float),
               "t_end_s": (int, float), "penalty_ids": list, "annotations": list, "checks": list, "clip": (str, type(None)),
               "clip_status": str, "latency_ms": (int, float)}

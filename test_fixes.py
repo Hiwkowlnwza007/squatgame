@@ -680,6 +680,53 @@ def main():
         ev2 = [e for e in app2.out.log if e["type"] == "tutorial_step"]
         ok &= check("tutorial_step → ไม่มี warning (เหลือโหมด oblique โหมดเดียว)", ev2 and "warning" not in ev2[0])
 
+    # 15) เตือนตำแหน่งยืน (position_hint)
+    import position_hint as ph
+
+    def body(**over):
+        lm = np.full((33, 2), 0.5, dtype=np.float32)       # ตัวกลางภาพ สูง ~0.7 ของภาพ
+        lm[0] = (0.5, 0.15)
+        for i in (11, 12):
+            lm[i] = (0.5, 0.30)
+        for i in (23, 24):
+            lm[i] = (0.5, 0.55)
+        for i in (25, 26):
+            lm[i] = (0.5, 0.72)
+        for i in (27, 28, 29, 30, 31, 32):
+            lm[i] = (0.5, 0.85)
+        for k, v in over.items():
+            lm[int(k[1:])] = v
+        return lm
+    vis_ok = np.ones(33)
+    ok &= check("ตำแหน่งปกติ → ไม่เตือน", ph.classify(body(), vis_ok) is None)
+    ok &= check("เท้าชิดขอบล่าง → ถอยหลังให้เห็นเท้า", ph.classify(body(_31=(0.5, 0.99)), vis_ok) == "feet_cut")
+    ok &= check("หัวชิดขอบบน → ถอยหลังให้เห็นหัว", ph.classify(body(_0=(0.5, 0.01)), vis_ok) == "head_cut")
+    ok &= check("หัวและเท้าชิดขอบพร้อมกัน → ถอยหลังให้เห็นทั้งตัว",
+                ph.classify(body(_0=(0.5, 0.01), _31=(0.5, 0.99)), vis_ok) == "step_back")
+    # ภาพจากกล้องที่ยังไม่พลิก: ตัวชิดขอบซ้ายของภาพกล้อง = ขอบขวาของจอแบบกระจก → ให้ขยับไปทางซ้ายของจอ
+    ok &= check("ชิดขอบซ้ายของภาพกล้อง → ขยับไปทางซ้ายของจอ (กระจก)", ph.classify(body(_27=(0.02, 0.85)), vis_ok) == "move_left")
+    ok &= check("ชิดขอบขวาของภาพกล้อง → ขยับไปทางขวาของจอ (กระจก)", ph.classify(body(_28=(0.98, 0.85)), vis_ok) == "move_right")
+    small = body(_0=(0.5, 0.40), _31=(0.5, 0.65), _32=(0.5, 0.65), _27=(0.5, 0.64), _28=(0.5, 0.64),
+                 _29=(0.5, 0.64), _30=(0.5, 0.64))
+    ok &= check("ตัวเล็กเกินไป (ไกล) → เข้าใกล้กล้อง", ph.classify(small, vis_ok) == "too_far")
+    vis_low = vis_ok.copy()
+    vis_low[[27, 29, 31]] = 0.2
+    ok &= check("เท้าข้างหนึ่งมั่นใจต่ำ → เท้าไม่ชัด", ph.classify(body(), vis_low) == "feet_unclear")
+    ok &= check("ไม่มีข้อมูล → ไม่เตือน (ใช้ระบบ tracking_lost)", ph.classify(None, None) is None)
+    h = ph.PositionHint()
+    edge = body(_31=(0.5, 0.99))
+    r0 = h.update(edge, vis_ok, 0.0)
+    r1 = h.update(edge, vis_ok, 0.3)
+    r2 = h.update(edge, vis_ok, 0.7)
+    ok &= check("เตือนเมื่อเกิดต่อเนื่องเกิน SHOW_AFTER_S เท่านั้น (ไม่กะพริบ)", r0 is None and r1 is None and r2 and r2[0] == "feet_cut")
+    r3 = h.update(body(), vis_ok, 0.8)
+    r4 = h.update(body(), vis_ok, 1.3)
+    ok &= check("กลับปกติแล้วเลิกเตือนหลัง CLEAR_AFTER_S", r3 is not None and r4 is None)
+    h2 = ph.PositionHint()
+    for t in (0.0, 0.3, 0.7):
+        h2.update(body(), vis_low, t, squatting=True)
+    ok &= check("ตอนกำลังย่อไม่เตือนเรื่องเท้าไม่ชัด/ตัวเล็ก", h2.shown is None)
+
     print("\nผลรวม:", "ผ่านทั้งหมด" if ok else "มีข้อไม่ผ่าน")
     sys.exit(0 if ok else 1)
 
