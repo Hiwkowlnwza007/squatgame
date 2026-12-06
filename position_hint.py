@@ -81,6 +81,8 @@ class PositionHint:
     def update(self, lm, vis, t: float, squatting: bool = False):
         """squatting=True (กำลังย่อ) → ไม่เตือนเรื่องตัวเล็ก/เท้าไม่ชัด (ตอนย่อสุดข้อนี้ผันผวนตามปกติ) เตือนเฉพาะชิดขอบ"""
         code = classify(lm, vis, check_size=not squatting, check_feet=not squatting)
+        if code is None and squatting and self.shown in ("too_far", "feet_unclear"):
+            return self.shown, MESSAGES[self.shown]        # ตอนย่อไม่ได้ตรวจสองข้อนี้ → คงข้อความเดิมไว้ ไม่ให้กะพริบทุกรอบ
         if code is None:
             self._cand, self._since = None, None
             if self.shown is not None:

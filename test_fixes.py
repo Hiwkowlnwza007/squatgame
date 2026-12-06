@@ -757,6 +757,19 @@ def main():
         ok &= check("--clip-text none: ภาพไม่มีข้อความฝัง (แถบบนต่างจากแบบฝัง)", means[True] > means[False] + 1.0,
                     f"{means[True]:.1f} vs {means[False]:.1f}")
 
+    # 17) ผลรีวิว: เฟรมเพี้ยนเฟรมเดียวต้องไม่กลายเป็นจุดต่ำสุด; ป้าย/captions ของข้อ 10
+    rel_spike = np.array([1.0, 0.95, 1.008, 0.395, 0.679, 0.6, 0.5, 0.4, 0.5, 0.8, 1.0])
+    ok &= check("_bottom ข้ามเฟรมเดียวที่เพี้ยน (ไม่ใช่ index 3)", sc._bottom(rel_spike) in (6, 7), f"got {sc._bottom(rel_spike)}")
+    ok &= check("ป้ายข้อ 10 ตามสาเหตุจริง", cr.joint_label({"check_id": 10, "name": "x", "what_wrong": "สะโพกขึ้นก่อนไหล่"}) == "สะโพกขึ้นก่อน"
+                and cr.joint_label({"check_id": 10, "name": "x", "what_wrong": "ขึ้นเร็ว"}) == "ขึ้นเร็ว")
+    ann_two = [dict(ann3[0]), dict(ann3[0], check_id=8, name="จังหวะลง", start_s=0.5, end_s=1.2, peak_s=0.9)]
+    cap2 = cr.build_captions(ring3.window(0, 3), ann_two, 1, (480, 640))
+    c5 = [c for c in cap2["captions"] if c["check_id"] == 5][0]
+    c8 = [c for c in cap2["captions"] if c["check_id"] == 8][0]
+    ok &= check("captions: ช่วงหยุดภาพของข้อหนึ่งไม่ทับซ้อนช่วงของอีกข้อ",
+                not (c8["start_s"] < c5["freeze_end_s"] and c5["freeze_start_s"] < c8["end_s"]) or c8["end_s"] <= c5["freeze_start_s"] or c8["start_s"] >= c5["freeze_end_s"],
+                f"8:{c8['start_s']}-{c8['end_s']} 5 freeze:{c5['freeze_start_s']}-{c5['freeze_end_s']}")
+
     print("\nผลรวม:", "ผ่านทั้งหมด" if ok else "มีข้อไม่ผ่าน")
     sys.exit(0 if ok else 1)
 

@@ -194,7 +194,7 @@ class App:
         d = Path(self.args.clips_dir)
         if not d.is_dir():
             return
-        for f in list(d.glob("rep*.mp4")) + list(d.glob("rep*.mp4.part")):
+        for f in list(d.glob("rep*.mp4")) + list(d.glob("rep*.mp4.part")) + list(d.glob("rep*.captions.json")):
             try:
                 f.unlink()
             except OSError as exc:                       # เช่น Unity เปิดไฟล์ค้างอยู่ — ข้ามได้ ไม่ให้เกมล้ม

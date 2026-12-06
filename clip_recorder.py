@@ -52,6 +52,15 @@ BODY_LINKS = (
 )
 JOINT_LABEL = {1: "ก้มหน้า", 2: "อกยุบ?", 3: "ลำตัว", 4: "สะโพก", 5: "เข่าหุบ", 6: "หน้าแข้งเอียง",
                7: "ส้นเท้ายก", 8: "ลงเร็ว", 9: "ย่อไม่ลึก", 10: "ขึ้นเร็ว"}
+
+
+def joint_label(a):
+    """ป้ายสั้นที่จุดผิด: ข้อ 10 มีสองสาเหตุ (ขึ้นเร็ว / สะโพกขึ้นก่อนไหล่) → เลือกให้ตรงสาเหตุจริง ไม่ใช่ "ขึ้นเร็ว" เสมอ"""
+    if a["check_id"] == 10 and "สะโพกขึ้นก่อน" in str(a.get("what_wrong", "")):
+        return "สะโพกขึ้นก่อน"
+    return JOINT_LABEL.get(a["check_id"], a["name"])
+
+
 GREEN, RED, WHITE, GREY = (80, 220, 80), (60, 60, 255), (255, 255, 255), (170, 170, 170)
 
 
@@ -263,6 +272,8 @@ def build_captions(entries, annotations, rep_id, size, fps=None):
             if fa is a:
                 lo, hi = fz.get(i, (n, n))
                 fz[i] = (lo, n)
+            if fa is not None and fa is not a:
+                continue                                    # ช่วงหยุดภาพของข้ออื่น: คลิปโชว์เฉพาะข้อที่หยุดภาพ ไม่นับเป็นช่วงของข้อนี้
             if a["start_s"] - HILITE_PAD_S <= ts <= a["end_s"] + HILITE_PAD_S:
                 first.setdefault(i, n)
                 last[i] = n
@@ -273,7 +284,7 @@ def build_captions(entries, annotations, rep_id, size, fps=None):
             continue
         s_i = first.get(i, fz.get(i, (0, 0))[0])
         e_i = last.get(i, fz.get(i, (0, 0))[1])
-        c = {"check_id": a["check_id"], "name": a["name"], "label": JOINT_LABEL.get(a["check_id"], a["name"]),
+        c = {"check_id": a["check_id"], "name": a["name"], "label": joint_label(a),
              "what_wrong": a.get("what_wrong", ""), "detail": a.get("detail", ""), "how_to_fix": a.get("how_to_fix", ""),
              "joint_ids": list(CHECK_JOINTS.get(a["check_id"], ())),
              "start_s": round(s_i / fps, 3), "end_s": round((e_i + 1) / fps, 3)}
@@ -355,7 +366,7 @@ def iter_clip_frames(entries, annotations, rep_id, size=None, burn_text=True):
         if lm is not None and burn_text:
             for idx, a in enumerate(focus or act):
                 c = _joint_center(lm, CHECK_JOINTS.get(a["check_id"], (0,)))
-                label = JOINT_LABEL.get(a["check_id"], a["name"])
+                label = joint_label(a)
                 lw = int(f_lab.getlength(label))
                 lx = int(np.clip(c[0] * w + 14, 4, max(w - lw - 14, 5)))
                 ly = int(np.clip(c[1] * h - 34 + idx * f_lab.size * 1.7, 4, h - 40))

@@ -687,8 +687,25 @@ def _prep(rep: Rep):
     return P, vis, t, rel, F, down
 
 
+def _med3(x):
+    """มัธยฐาน 3 เฟรม (ข้ามค่า NaN) กันเฟรมเดียวที่โมเดลกระโดด (เช่น rel 1.0→0.4→0.68) ถูกนับเป็นจุดต่ำสุด"""
+    x = np.asarray(x, float)
+    out = x.copy()
+    for i in range(len(x)):
+        w = x[max(i - 1, 0):i + 2]
+        w = w[np.isfinite(w)]
+        out[i] = np.median(w) if w.size else np.nan
+    return out
+
+
+MIN_PLAUSIBLE_PHASE_S = 0.15   # ค่าตั้งต้น: ลง/ขึ้นเร็วกว่านี้ทางร่างกายเป็นไปไม่ได้ที่กล้อง ~10-30 fps → ถือว่าวัดไม่ได้ ไม่ใช่ผิด
+
+
 def _bottom(rel):
-    return int(np.nanargmin(rel)) if np.isfinite(rel).any() else None
+    if not np.isfinite(rel).any():
+        return None
+    sm = _med3(rel)
+    return int(np.nanargmin(sm)) if np.isfinite(sm).any() else None
 
 
 def _delta(F, base, key):
@@ -905,6 +922,8 @@ def check_08_descent(rep, base, mode):
     if ib is None or ib == 0:
         return _unknown(8)
     dur = float(t[ib] - t[0])
+    if dur < MIN_PLAUSIBLE_PHASE_S:            # เร็วจนเป็นไปไม่ได้ = สัญญาณเพี้ยน → วัดไม่ได้
+        return _unknown(8)
     conf = _conf(mode, "up")
     if dur < TH["descent_min_s"] - 1e-6:       # -1e-6 กันทศนิยมของ float ทำให้เวลาเท่าเกณฑ์พอดีถูกนับว่าผิด
         return _res(8, False, conf, ["ลงเร็วเกินไป ควบคุมจังหวะ"], [float(t[0]), float(t[ib])], dur)
@@ -917,8 +936,9 @@ def check_09_depth(rep, base, mode):
     valid = np.isfinite(drop)
     if not valid.any():
         return _unknown(9)
-    ib = int(np.nanargmin(np.where(valid, drop, np.nan)))
-    val = float(drop[ib])
+    sm = _med3(np.where(valid, drop, np.nan))           # มัธยฐาน 3 เฟรม กันเฟรมเดียวที่เพี้ยน (ทั้งตื้นเกินจริงและลึกเกินจริง)
+    ib = int(np.nanargmin(sm))
+    val = float(sm[ib])
     conf = _conf(mode, "up")
     if val > TH["depth_hip_above_knee_m"]:
         return _res(9, False, conf, ["ย่อไม่ลึกพอ สะโพกยังสูงกว่าเข่า"],
@@ -932,6 +952,8 @@ def check_10_ascent(rep, base, mode):
     if ib is None or ib >= len(t) - 1:
         return _unknown(10)
     dur = float(t[-1] - t[ib])
+    if dur < MIN_PLAUSIBLE_PHASE_S:
+        return _unknown(10)
     issues, spans, confs = [], [], []
     if dur < TH["ascent_min_s"] - 1e-6:
         issues.append("ลุกขึ้นเร็วเกินไป ควบคุมจังหวะ")
