@@ -112,7 +112,7 @@ def main():
     def snap(name, img):
         nonlocal snaps
         if snaps < MAX_SNAPS:
-            cv2.imwrite(str(out / f"snap_{snaps:02d}_{name}.jpg"), img)
+            cv2.imwrite(str(out / f"snap_{snaps:02d}_{name}.jpg"), img if args.no_flip else cv2.flip(img, 1))   # เก็บภาพแบบกระจกเหมือนที่เห็นในหน้าต่าง
             snaps += 1
             return f"snap_{snaps - 1:02d}_{name}.jpg"
         return None
@@ -223,6 +223,8 @@ def main():
             disp = frame.copy()
             if raw is not None:
                 cr.draw_skeleton(disp, raw.lm, raw.vis)
+            if not args.no_flip:
+                disp = cv2.flip(disp, 1)       # ตรวจท่าบนภาพที่พลิกแล้ว (ซ้าย-ขวาถูก) แต่แสดงเป็นกระจก: ยกมือขวา → ภาพยกด้านขวาของจอ
             lost_n = sum(1 for e in events if e.kind == "pose_lost")
             txt = [f"{fps:4.1f} fps  frame {i}", "POSE OK" if found else "POSE LOST!",
                    f"lost x{lost_n}  feet_low x{sum(1 for e in events if e.kind == 'feet_low_vis')}  "
