@@ -155,7 +155,7 @@ class App:
                                    bc.Button("QUIT", "ออก", 0.30, 0.60, 0.40, 0.14)])
         self.next_menu = bc.Menu([bc.Button("NEXT", "เทิร์นต่อไป", 0.30, 0.74, 0.40, 0.13)])
         self.ring = cr.FrameRing(store_images=(args.clip_style == "video"))
-        self.recorder = None if args.no_clips else cr.ClipRecorder(self.ring, args.clips_dir)
+        self.recorder = None if args.no_clips else cr.ClipRecorder(self.ring, args.clips_dir, burn_text=(args.clip_text == "burn"))
         self.live_filter = sc.LiveFlagFilter()
         self.turn_end_s = args.turn_end_s
         self.calib = sc.Calibrator(self.mode)
@@ -478,6 +478,8 @@ class App:
                 index_ok = self._write_index(rid, p, dur, ann)
                 # pending_clips = คลิปที่ยังสร้างไม่เสร็จ (ไม่นับอันนี้) → เป็น 0 แปลว่าครบแล้ว
                 self.out.emit({"type": "clip_ready", "rep_id": rid, "path": p, "duration_s": dur,
+                               "captions_path": (str(Path(p).with_suffix(".captions.json")) if p else None),
+                               "text_burned_in": self.args.clip_text == "burn",
                                "pending_clips": max(self.recorder.pending() - 1, 0),
                                "index_ok": bool(index_ok)})     # false = เขียน index.json ไม่ได้ (ไฟล์ถูกเปิดค้าง) ให้ใช้ path ใน event นี้แทน
             path = self.recorder.save_async(rid, payload["annotations"], self.fps, on_done=done)
@@ -621,6 +623,7 @@ def pct(a, p):
     return float(np.percentile(a, p)) if len(a) else float("nan")
 
 
+ROTATE_CODES = {90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
 COMMANDS = ("start", "pause", "resume", "next_turn", "recalibrate", "quit")
 # คำสั่งที่มีพารามิเตอร์ (ส่งเป็น JSON เท่านั้น เช่น {"cmd": "tutorial_step", "step": 2}) — ใช้ได้ทุกสถานะ
 ARG_COMMANDS = ("get_tutorial", "tutorial_step", "set_checks", "all_checks")
@@ -693,6 +696,10 @@ def build_parser():
     ap.add_argument("--no-clips", action="store_true")
     ap.add_argument("--clip-style", default="video", choices=["video", "skeleton"],
                     help="video = ภาพจริง+โครงกระดูก (เห็นหน้าผู้เล่น) / skeleton = โครงกระดูกบนพื้นเรียบ ไม่เก็บภาพกล้องเลย")
+    ap.add_argument("--clip-text", default="burn", choices=["burn", "none"],
+                    help="burn = ฝังข้อความในวิดีโอรีเพลย์ (ค่าเดิม) / none = ไม่ฝัง ให้ Unity วาดเองจากไฟล์ <คลิป>.captions.json")
+    ap.add_argument("--rotate", type=int, default=0, choices=[0, 90, 180, 270],
+                    help="หมุนภาพจากกล้องตามเข็มนาฬิกา (กล้องตั้งแนวนอนแล้วคนดูนอน → ใช้ 90 หรือ 270) มีผลกับทั้งการตรวจ หน้าต่าง และคลิป")
     ap.add_argument("--cmd-port", type=int, default=0,
                     help="พอร์ต UDP รับคำสั่งจากเกม (start/pause/resume/next_turn/recalibrate/quit) 0 = ปิด")
     ap.add_argument("--no-turns", action="store_true",
@@ -786,6 +793,8 @@ def main(argv=None, source=None):
                 app.last_t = t
                 if args.flip_source:
                     frame = cv2.flip(frame, 1)               # ยกเลิกการกลับด้านที่กล้อง/ไดรเวอร์ทำมา (ก่อนตรวจท่า/แสดงผล/ตัดคลิป)
+                if args.rotate:                              # หมุนภาพให้คนตั้งตรง (ก่อนตรวจท่า/แสดงผล/ตัดคลิป เช่นกัน)
+                    frame = cv2.rotate(frame, ROTATE_CODES[args.rotate])
                 try:
                     app._frame_for_ring = frame
                     rgb = to_model_rgb(frame)              # ฟังก์ชันเดียวกับเครื่องมือจูน (ความละเอียดเท่ากัน)

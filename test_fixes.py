@@ -727,6 +727,36 @@ def main():
         h2.update(body(), vis_low, t, squatting=True)
     ok &= check("ตอนกำลังย่อไม่เตือนเรื่องเท้าไม่ชัด/ตัวเล็ก", h2.shown is None)
 
+    # 16) ข้อความรีเพลย์เป็นข้อมูล (captions.json) ตรงกับวิดีโอ และ --clip-text none ไม่ฝังข้อความ
+    import time as _time
+    import cv2 as _cv2
+    ring3 = cr.FrameRing(store_images=True)
+    for i in range(90):
+        ring3.add(i / 30, np.full((640, 480, 3), 90, np.uint8), np.full((33, 2), 0.5, np.float32), np.ones(33, np.float32))
+    ann3 = [{"check_id": 5, "name": "เข่าด้านหน้า", "what_wrong": "เข่าหุบ", "detail": "", "how_to_fix": "ดันเข่าออก",
+             "start_s": 1.0, "end_s": 1.8, "peak_s": 1.4}]
+    with tempfile.TemporaryDirectory() as d3:
+        means = {}
+        for burn in (True, False):
+            rec3 = cr.ClipRecorder(ring3, d3, burn_text=burn)
+            p3 = rec3.save_async(1, ann3, 30.0, tag="_b" if burn else "_n")
+            while rec3.pending():
+                _time.sleep(0.1)
+            cap = json.loads(Path(p3).with_suffix(".captions.json").read_text(encoding="utf-8"))
+            v3 = _cv2.VideoCapture(p3)
+            nfr = int(v3.get(_cv2.CAP_PROP_FRAME_COUNT))
+            v3.set(_cv2.CAP_PROP_POS_FRAMES, 5)
+            means[burn] = float(v3.read()[1][0:46].std())      # แถบบนที่มีข้อความ "ครั้งที่/สโลว์" (พื้นเรียบ std ≈ 0)
+            v3.release()
+            c0 = cap["captions"][0]
+            ok &= check(f"captions.json (burn={burn}) ระยะเวลา/ขนาดตรงกับวิดีโอ",
+                        abs(cap["duration_s"] - nfr / 30) < 0.04 and cap["width"] == 480 and cap["height"] == 640
+                        and cap["orientation"] == "portrait" and cap["text_burned_in"] is burn)
+            ok &= check(f"captions มีข้อความและช่วงหยุดภาพอยู่ในคลิป (burn={burn})",
+                        c0["how_to_fix"] == "ดันเข่าออก" and 0 <= c0["start_s"] < c0["freeze_start_s"] < c0["freeze_end_s"] <= cap["duration_s"] + 0.04)
+        ok &= check("--clip-text none: ภาพไม่มีข้อความฝัง (แถบบนต่างจากแบบฝัง)", means[True] > means[False] + 1.0,
+                    f"{means[True]:.1f} vs {means[False]:.1f}")
+
     print("\nผลรวม:", "ผ่านทั้งหมด" if ok else "มีข้อไม่ผ่าน")
     sys.exit(0 if ok else 1)
 

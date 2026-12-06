@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import os
+import json
 import queue
 import sys
 import unicodedata
@@ -223,7 +224,69 @@ def _decode(jpg, size):
     return cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
 
 
-def iter_clip_frames(entries, annotations, rep_id, size=None):
+def _timeline(t_first, t_last, freezes):
+    """ลำดับเฟรมของคลิป: yield (ts, frozen_ann) ต่อ 1 เฟรมที่เขียนจริง (frozen_ann=None = เล่นสโลว์ปกติ)
+    ใช้ร่วมกันระหว่างตอนวาดคลิปกับตอนทำไฟล์ข้อความ (captions) เพื่อให้เวลาตรงกับเฟรมในวิดีโอเสมอ"""
+    step = SLOW / OUT_FPS
+    ts, done = t_first, set()
+    while ts <= t_last + 1e-9:
+        for k, (p, _cid, a) in enumerate(freezes):
+            if k not in done and p <= ts:
+                done.add(k)
+                for _ in range(int(HOLD_S * OUT_FPS)):
+                    yield p, a
+        yield ts, None
+        ts += step
+    for k, (p, _cid, a) in enumerate(freezes):   # จุดหยุดที่ยังไม่ถึง (กันตกหล่น)
+        if k not in done:
+            for _ in range(int(HOLD_S * OUT_FPS)):
+                yield p, a
+
+
+def _freezes(annotations, t_first, t_last):
+    return sorted(((float(np.clip(a.get("peak_s", (a["start_s"] + a["end_s"]) / 2), t_first, t_last)),
+                    a["check_id"], a) for a in annotations), key=lambda x: (x[0], x[1]))[:MAX_FREEZES]
+
+
+def build_captions(entries, annotations, rep_id, size, fps=None):
+    """ข้อความที่คลิปต้องโชว์ เป็น "ข้อมูล" แยกจากภาพ (ให้ Unity วาดเองด้วยฟอนต์/ตำแหน่งของเกม ไม่ต้องใช้ข้อความที่ฝังในวิดีโอ)
+    เวลาทั้งหมดเป็นวินาทีของ "ไฟล์วิดีโอ" (หลังสโลว์/หยุดภาพแล้ว) ไม่ใช่เวลาจริงตอนเล่น"""
+    fps = fps or OUT_FPS
+    if not entries:
+        return None
+    t_first, t_last = float(entries[0][0]), float(entries[-1][0])
+    freezes = _freezes(annotations, t_first, t_last)
+    n = 0
+    first, last, fz = {}, {}, {}
+    for ts, fa in _timeline(t_first, t_last, freezes):
+        for i, a in enumerate(annotations):
+            if fa is a:
+                lo, hi = fz.get(i, (n, n))
+                fz[i] = (lo, n)
+            if a["start_s"] - HILITE_PAD_S <= ts <= a["end_s"] + HILITE_PAD_S:
+                first.setdefault(i, n)
+                last[i] = n
+        n += 1
+    caps = []
+    for i, a in enumerate(annotations):
+        if i not in first and i not in fz:
+            continue
+        s_i = first.get(i, fz.get(i, (0, 0))[0])
+        e_i = last.get(i, fz.get(i, (0, 0))[1])
+        c = {"check_id": a["check_id"], "name": a["name"], "label": JOINT_LABEL.get(a["check_id"], a["name"]),
+             "what_wrong": a.get("what_wrong", ""), "detail": a.get("detail", ""), "how_to_fix": a.get("how_to_fix", ""),
+             "joint_ids": list(CHECK_JOINTS.get(a["check_id"], ())),
+             "start_s": round(s_i / fps, 3), "end_s": round((e_i + 1) / fps, 3)}
+        if i in fz:
+            c["freeze_start_s"] = round(fz[i][0] / fps, 3)
+            c["freeze_end_s"] = round((fz[i][1] + 1) / fps, 3)
+        caps.append(c)
+    return {"rep_id": rep_id, "width": int(size[0]), "height": int(size[1]), "orientation":
+            "portrait" if size[1] > size[0] else "landscape", "fps": fps, "duration_s": round(n / fps, 3),
+            "slow_factor": SLOW, "captions": caps}
+
+
+def iter_clip_frames(entries, annotations, rep_id, size=None, burn_text=True):
     """สร้างเฟรมของคลิป (generator) — ทำให้อ่านทันกว่าเล่นจริง:
     - สโลว์ SLOW เท่า (แสดงเฟรมจริงซ้ำ ไม่ผสมเฟรม เพื่อไม่ให้เกิดภาพซ้อน)
     - หยุดภาพ HOLD_S วินาทีที่จุดผิดชัดสุด (สูงสุด MAX_FREEZES จุด) พร้อมสปอตไลต์วงแดงเต้นๆ ที่จุดผิด
@@ -262,8 +325,7 @@ def iter_clip_frames(entries, annotations, rep_id, size=None):
         return img, lm, vis
 
     # จุดหยุดภาพ: เรียงตามเวลา เอาไม่เกิน MAX_FREEZES จุด
-    freezes = sorted(((float(np.clip(a.get("peak_s", (a["start_s"] + a["end_s"]) / 2), t_first, t_last)),
-                       a["check_id"], a) for a in annotations), key=lambda x: (x[0], x[1]))[:MAX_FREEZES]
+    freezes = _freezes(annotations, t_first, t_last)
 
     def compose(ts, frozen_ann, anim):
         frozen = frozen_ann is not None
@@ -290,7 +352,7 @@ def iter_clip_frames(entries, annotations, rep_id, size=None):
             cv2.circle(img, (int(c[0]), int(c[1])), int(r * pulse), RED, 3, cv2.LINE_AA)
         draw_skeleton(img, lm, vis, red)
         # ป้ายสั้นที่จุดผิด
-        if lm is not None:
+        if lm is not None and burn_text:
             for idx, a in enumerate(focus or act):
                 c = _joint_center(lm, CHECK_JOINTS.get(a["check_id"], (0,)))
                 label = JOINT_LABEL.get(a["check_id"], a["name"])
@@ -311,7 +373,7 @@ def iter_clip_frames(entries, annotations, rep_id, size=None):
         # ข้อความ 3 บรรทัด (ขึ้นบน/ลงล่าง เลือกฝั่งที่ไม่บังจุดผิด)
         shown = (focus or act or [None])[0] or min(
             annotations, key=lambda a: min(abs(ts - a["start_s"]), abs(ts - a["end_s"])), default=None)
-        if shown is not None:
+        if shown is not None and burn_text:
             is_act = shown in act
             rows = [(f"ข้อ {shown['check_id']} {shown['name']}: {shown['what_wrong']}" if is_act
                      else f"(ข้อ {shown['check_id']} {shown['name']})", RED if is_act else GREY)]
@@ -329,29 +391,15 @@ def iter_clip_frames(entries, annotations, rep_id, size=None):
             cv2.addWeighted(ov, 0.7, img, 0.3, 0, img)
             for j, (ln, col) in enumerate(lines):
                 texts.add(ln, (12, top + 5 + j * line_h), f_cap, col)
-        texts.add(f"ครั้งที่ {rep_id}", (12, 8), f_title, WHITE)
-        badge = "หยุดภาพ" if frozen else f"สโลว์ x{SLOW:g}"
-        texts.add(badge, (w - f_cap.getlength(badge) - 14, 8), f_lab, (0, 220, 255) if frozen else (200, 200, 200))
+        if burn_text:
+            texts.add(f"ครั้งที่ {rep_id}", (12, 8), f_title, WHITE)
+            badge = "หยุดภาพ" if frozen else f"สโลว์ x{SLOW:g}"
+            texts.add(badge, (w - f_cap.getlength(badge) - 14, 8), f_lab, (0, 220, 255) if frozen else (200, 200, 200))
         texts.flush(img)
         return img
 
-    step = SLOW / OUT_FPS
-    ts, anim, done = t_first, 0, set()
-    while ts <= t_last + 1e-9:
-        for k, (p, _cid, a) in enumerate(freezes):
-            if k not in done and p <= ts:
-                done.add(k)
-                for _ in range(int(HOLD_S * OUT_FPS)):
-                    yield compose(p, a, anim)
-                    anim += 1
-        yield compose(ts, None, anim)
-        anim += 1
-        ts += step
-    for k, (p, _cid, a) in enumerate(freezes):   # จุดหยุดที่ยังไม่ถึง (กันตกหล่น)
-        if k not in done:
-            for _ in range(int(HOLD_S * OUT_FPS)):
-                yield compose(p, a, anim)
-                anim += 1
+    for anim, (ts, fa) in enumerate(_timeline(t_first, t_last, freezes)):
+        yield compose(ts, fa, anim)
 
 
 def write_mp4(path: str, frames, fps: float, size) -> int:
@@ -396,8 +444,9 @@ def write_mp4(path: str, frames, fps: float, size) -> int:
 class ClipRecorder:
     """ตัดคลิปในเธรดแยก ไม่ให้ลูปกล้อง/เกมสะดุด"""
 
-    def __init__(self, ring: FrameRing, out_dir: str = "clips"):
+    def __init__(self, ring: FrameRing, out_dir: str = "clips", burn_text: bool = True):
         self.ring = ring
+        self.burn_text = burn_text                      # False = ไม่ฝังข้อความในวิดีโอ (ให้ Unity วาดเองจากไฟล์ .captions.json)
         # พาธเต็ม: เกมอาจเปิด Python จากโฟลเดอร์อื่น พาธแบบ relative ("clips\rep001.mp4") จะหาไฟล์ไม่เจอ
         self.out_dir = Path(out_dir).resolve()
         self.out_dir.mkdir(parents=True, exist_ok=True)
@@ -428,17 +477,26 @@ class ClipRecorder:
         entries = self.ring.window(t0, t1)              # snapshot ทันที ก่อนที่ ring จะถูกทับ
         name = f"rep{rep_id:03d}_{'-'.join(str(a['check_id']) for a in annotations)}{tag}.mp4"
         path = str(self.out_dir / name)
-        self._q.put((path, entries, annotations, rep_id, on_done, self.ring.size))
+        self._q.put((path, entries, annotations, rep_id, on_done, self.ring.size, self.burn_text))
         return path
 
     def _run(self):
         while True:
-            path, entries, annotations, rep_id, on_done, size = self._q.get()
+            path, entries, annotations, rep_id, on_done, size, *rest = self._q.get()
+            burn_text = rest[0] if rest else True
             n = 0
             try:
                 if entries:
                     h, w = _decode(entries[0][1], size).shape[:2]
-                    n = write_mp4(path, iter_clip_frames(entries, annotations, rep_id, (w, h)), OUT_FPS, (w, h))
+                    n = write_mp4(path, iter_clip_frames(entries, annotations, rep_id, (w, h), burn_text), OUT_FPS, (w, h))
+                    if n:                               # ไฟล์ข้อความคู่กับคลิป: <ชื่อคลิป>.captions.json (เขียนไม่ได้ต้องไม่ทำให้คลิปเสีย)
+                        try:
+                            cap = build_captions(entries, annotations, rep_id, (w, h))
+                            cap["text_burned_in"] = bool(burn_text)
+                            Path(path).with_suffix(".captions.json").write_text(
+                                json.dumps(cap, ensure_ascii=False, indent=1), encoding="utf-8")
+                        except Exception as exc:        # noqa: BLE001
+                            print(f"[clip] captions error rep {rep_id}: {exc}", file=sys.stderr, flush=True)
             except Exception as exc:                    # noqa: BLE001
                 print(f"[clip] error rep {rep_id}: {exc}", file=sys.stderr, flush=True)
             try:

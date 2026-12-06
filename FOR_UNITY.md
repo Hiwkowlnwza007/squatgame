@@ -28,6 +28,7 @@ Branch: `mediapipe` · ตัวตรวจท่า "ส่ง event ให้
 | `rep_rejected` | ย่อแล้วแต่รอบนี้ไม่นับ · `reason`, `message` | โชว์ `message` ไม่หักเลือด |
 | `rep` | จบ 1 ครั้ง · `correct` true/false · `quality` PERFECT/GOOD/BAD · `damage` 1.0/0.5/0 · `annotations` (ผิดอะไร) | ตัดสินการโจมตี/ป้องกัน |
 | `clip_ready` | คลิปรอบที่ผิดเขียนเสร็จ (ช้ากว่า `rep` ได้หลายวินาทีถึงหลายสิบวินาที ขึ้นกับจำนวนคลิปที่ค้างคิว (คลิปละ ~6–10 วิ)) · `path` | เก็บไว้โชว์ตอนจบ |
+| `clip_ready` (ฟิลด์เพิ่ม) | `captions_path` (JSON ข้อความ+ช่วงเวลาในวิดีโอ, ขนาด/ทิศภาพ) และ `text_burned_in` · รัน `--clip-text none` ถ้าจะวาดข้อความเองใน Unity · ภาพคลิปเป็นแนวตั้ง (portrait) ถ้าเห็นนอน ให้เช็คการหมุน/aspect ของ RawImage/VideoPlayer ฝั่ง Unity (ไฟล์ไม่มี rotation metadata) |
 | `turn_end` | จบเทิร์น · `coach_card` = ข้อที่ผิดบ่อยสุด | โชว์ Coach card |
 | `tracking_lost` / `camera_lost` | มองไม่เห็นคน / กล้องหลุด | **หยุดเกม เตือน ไม่หักเลือด** (`camera_ok` = กลับมา) |
 | `state` | MENU / PREP / CALIBRATE / PLAY / PAUSED / LOST / TURN_END | แสดงข้อความตามสถานะ |
