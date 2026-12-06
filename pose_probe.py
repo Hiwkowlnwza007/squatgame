@@ -8,8 +8,12 @@
 เหตุการณ์ที่บันทึก (ค่าเกณฑ์อยู่ด้านล่าง เป็นค่าตั้งต้นให้ดูของจริงก่อน ไม่ใช่ค่าที่จูนแล้ว):
   pose_lost        โมเดลไม่คืนโครงกระดูกเลย (ดูสาเหตุคู่กัน: ขอบภาพ / ภาพเบลอ / มืด / จุดสุดท้ายที่ยังเห็น)
   feet_low_vis     เห็นโครงแต่ความมั่นใจของเท้า (ข้อเท้า/ส้น/ปลายเท้า) ข้างใดข้างหนึ่งต่ำ (< FOOT_VIS_MIN)
-  feet_not_level   เท้าสองข้างอยู่คนละระดับสูง (|ต่างแนวดิ่ง| > FEET_DY_M) = ยกเท้า/ยืนบนพื้นต่างระดับ
-  feet_staggered   เท้าสองข้างอยู่คนละระยะจากกล้อง (|ต่างแนวลึก| > FEET_DZ_M) = ก้าวไปหน้า/หลัง
+  feet_not_level   เท้าสองข้างต่างระดับสูงจาก "ท่ายืนนิ่งของตัวเอง" เกิน FEET_UP_M (ยกเท้า/พื้นต่างระดับ)
+  feet_staggered   เท้าสองข้างเหลื่อมหน้า-หลังจากท่ายืนนิ่งเกิน FEET_FWD_M (ก้าวไปหน้า/หลัง)
+  feet_width       ระยะห่างซ้าย-ขวาของเท้าเปลี่ยนจากท่ายืนนิ่งเกิน FEET_LAT_M (ยืนแคบ/กว้างขึ้น)
+วัดในแกนของผู้เล่น (ซ้าย-ขวา/ขึ้น-ลง/หน้า-หลัง เหมือนที่เกมใช้) เทียบกับท่ายืนนิ่ง 20 เฟรมแรกที่ผ่าน Calibrate
+(ยืนนิ่งท่าเตรียมสควอชตอนเริ่ม — ไม่ใช้ความต่างในแกนกล้องตรงๆ เพราะกล้องเฉียงทำให้ระยะห่างของเท้าปกติกลายเป็นความต่างของระยะลึก)
+ถ้า Calibrate ไม่ผ่านใน CALIB_FALLBACK_S วินาที จะใช้ 40 เฟรมล่าสุดแทน (บันทึกไว้ใน report)  ปุ่ม c = Calibrate ใหม่
 หมายเหตุ: ค่าเมตรมาจาก world landmarks (ประมาณ ไม่ใช่ค่าวัดจริง) ใช้ดูแนวโน้ม/ช่วงเวลาเท่านั้น"""
 from __future__ import annotations
 
@@ -37,8 +41,10 @@ except (AttributeError, ValueError):
 MODEL_PATH = Path(__file__).with_name("pose_landmarker_lite.task")
 CAM_W, CAM_H = 1280, 720          # ค่าเดียวกับเกม (squat_detector.CAM_*)
 FOOT_VIS_MIN = 0.5                # ความมั่นใจของเท้าต่ำกว่านี้ = เท้าไม่ชัด
-FEET_DY_M = 0.08                  # เท้าสองข้างต่างระดับสูงเกินกี่เมตร
-FEET_DZ_M = 0.20                  # เท้าสองข้างต่างระยะลึกเกินกี่เมตร
+FEET_UP_M = 0.08                  # เท้าต่างระดับสูงจากท่ายืนนิ่งเกินกี่เมตร (ค่าตั้งต้น ยังไม่จูน)
+FEET_FWD_M = 0.15                 # เท้าเหลื่อมหน้า-หลังจากท่ายืนนิ่งเกินกี่เมตร (ค่าตั้งต้น ยังไม่จูน)
+FEET_LAT_M = 0.15                 # ระยะห่างซ้าย-ขวาของเท้าเปลี่ยนจากท่ายืนนิ่งเกินกี่เมตร (ค่าตั้งต้น ยังไม่จูน)
+CALIB_FALLBACK_S = 15.0           # Calibrate ไม่ผ่านเกินนี้ ใช้ 40 เฟรมล่าสุดเป็นค่าฐานแทน
 EDGE = 0.03                       # จุดอยู่ห่างขอบภาพไม่ถึงสัดส่วนนี้ = ชิดขอบ
 MAX_SNAPS = 40
 FEET = {"L": (27, 29, 31), "R": (28, 30, 32)}   # ข้อเท้า, ส้น, ปลายเท้า
@@ -84,7 +90,7 @@ def main():
         running_mode=mp.tasks.vision.RunningMode.VIDEO, num_poses=1)
     det = mp.tasks.vision.PoseLandmarker.create_from_options(opts)
     cols = ["i", "t", "found", "vis_min_body", "vis_min_feet", "bright", "sharp", "proc_ms",
-            "feet_dy_m", "feet_dz_m", "ank_dy_img", "ank_dx_img"] + [f"vis_{k}" for k in KEYS] + \
+            "feet_dy_m", "feet_dz_m", "ank_dy_img", "ank_dx_img", "calibrated", "dev_lat", "dev_up", "dev_fwd"] + [f"vis_{k}" for k in KEYS] + \
            [f"{k}_{a}" for k in ("ank_L", "ank_R", "toe_L", "toe_R") for a in ("x", "y")]
     csvf = open(out / "frames.csv", "w", newline="", encoding="utf-8")
     cw = csv.writer(csvf)
@@ -92,11 +98,14 @@ def main():
 
     events: list[Interval] = []
     open_iv: dict[str, Interval | None] = {"pose_lost": None, "feet_low_vis": None, "feet_not_level": None,
-                                           "feet_staggered": None}
+                                           "feet_staggered": None, "feet_width": None}
     last_good = {"t": None, "vis": None, "lm": None, "bright": None, "sharp": None}
     snaps = 0
     t_prev, last_ms, i, fps = None, -1, 0, 0.0
     sharp_hist: list[float] = []
+    calib = sc.Calibrator("oblique")
+    st = {"base": None, "diff0": None, "fallback": False, "since": None}
+    recent_raws: list = []
     cv2.namedWindow("pose_probe (q = quit)", cv2.WINDOW_NORMAL)
     t_start = time.perf_counter()
 
@@ -163,8 +172,33 @@ def main():
                 low = [s for s, v in feet_vis.items() if v < FOOT_VIS_MIN]
                 update("pose_lost", False, t, i)
                 update("feet_low_vis", bool(low), t, i, {"feet": low}, value=1.0 - min(feet_vis.values()), frame=frame)
-                update("feet_not_level", dy > FEET_DY_M, t, i, value=dy, frame=frame)
-                update("feet_staggered", dz > FEET_DZ_M, t, i, value=dz, frame=frame)
+                recent_raws.append(raw)
+                del recent_raws[:-40]
+                if st["since"] is None:
+                    st["since"] = t
+                if st["base"] is None:
+                    b = calib.add(raw)
+                    if b is None and t - st["since"] > CALIB_FALLBACK_S and len(recent_raws) >= 40:
+                        b = sc.make_baseline(list(recent_raws), "oblique")
+                        st["fallback"] = b is not None
+                        samples = list(recent_raws)
+                    else:
+                        samples = list(calib.samples)
+                    if b is not None:
+                        st["base"] = b
+                        diffs = []
+                        for r0 in samples:
+                            P0 = sc.to_player(r0, b).P
+                            diffs.append(P0[27] - P0[28])
+                        st["diff0"] = np.median(np.array(diffs), axis=0)      # (lat, up, fwd) ของเท้าซ้าย-ขวาตอนยืนนิ่ง
+                row["calibrated"] = int(st["base"] is not None)
+                if st["base"] is not None:
+                    P = sc.to_player(raw, st["base"]).P
+                    dev = (P[27] - P[28]) - st["diff0"]
+                    row.update(dev_lat=round(float(dev[0]), 3), dev_up=round(float(dev[1]), 3), dev_fwd=round(float(dev[2]), 3))
+                    update("feet_not_level", abs(dev[1]) > FEET_UP_M, t, i, value=abs(float(dev[1])), frame=frame)
+                    update("feet_staggered", abs(dev[2]) > FEET_FWD_M, t, i, value=abs(float(dev[2])), frame=frame)
+                    update("feet_width", abs(dev[0]) > FEET_LAT_M, t, i, value=abs(float(dev[0])), frame=frame)
             else:
                 # สาเหตุที่เป็นไปได้ (ดูจากเฟรมสุดท้ายที่ยังเห็นตัว + ภาพตอนนี้)
                 info = {}
@@ -182,7 +216,7 @@ def main():
                 else:
                     info = {"never_seen_yet": True, "bright_now": round(bright, 1), "sharp_now": round(sharp, 1)}
                 update("pose_lost", True, t, i, info, frame=frame)
-                for k in ("feet_low_vis", "feet_not_level", "feet_staggered"):
+                for k in ("feet_low_vis", "feet_not_level", "feet_staggered", "feet_width"):
                     update(k, False, t, i)
             cw.writerow([row.get(c, "") for c in cols])
             # แสดงผล (กระจก ถ้าพลิกแล้วคือภาพเหมือนกระจกอยู่แล้ว)
@@ -193,13 +227,21 @@ def main():
             txt = [f"{fps:4.1f} fps  frame {i}", "POSE OK" if found else "POSE LOST!",
                    f"lost x{lost_n}  feet_low x{sum(1 for e in events if e.kind == 'feet_low_vis')}  "
                    f"not_level x{sum(1 for e in events if e.kind == 'feet_not_level')}  "
-                   f"staggered x{sum(1 for e in events if e.kind == 'feet_staggered')}"]
+                   f"staggered x{sum(1 for e in events if e.kind == 'feet_staggered')}  "
+                   f"width x{sum(1 for e in events if e.kind == 'feet_width')}",
+                   ("CALIBRATING " + f"{int(calib.progress * 100)}%: stand still" if st["base"] is None
+                    else "baseline OK" + (" (fallback)" if st["fallback"] else "") + "  [c = recalibrate]")]
             for k, s in enumerate(txt):
                 cv2.putText(disp, s, (10, 28 + 26 * k), cv2.FONT_HERSHEY_SIMPLEX, 0.7,
                             (0, 220, 0) if (found or k != 1) else (0, 0, 255), 2, cv2.LINE_AA)
             cv2.imshow("pose_probe (q = quit)", disp)
-            if (cv2.waitKey(1) & 0xFF) == ord("q"):
+            key = cv2.waitKey(1) & 0xFF
+            if key == ord("q"):
                 break
+            if key == ord("c"):
+                calib = sc.Calibrator("oblique")
+                st.update(base=None, diff0=None, fallback=False, since=None)
+                recent_raws.clear()
             i += 1
     finally:
         src.close()
@@ -210,7 +252,10 @@ def main():
         data = [e.to_dict() for e in events]
         (out / "events.json").write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
         lines = [f"บันทึกที่ {out}", f"จำนวนเฟรม {i}  ความยาว ~{dur:.0f} วินาที  fps เฉลี่ย ~{i / max(dur, 1e-6):.1f}"]
-        for kind in ("pose_lost", "feet_low_vis", "feet_not_level", "feet_staggered"):
+        lines.append("ค่าฐานเท้า: " + ("ไม่ได้เก็บ (Calibrate ไม่ผ่าน/ไม่มีคนในภาพ)" if st["base"] is None else
+                     f"เก็บแล้ว{' (fallback: 40 เฟรมล่าสุด)' if st['fallback'] else ''} ซ้าย-ขวา/ขึ้น-ลง/หน้า-หลัง = "
+                     f"{[round(float(v), 3) for v in st['diff0']]} ม.  เกณฑ์เบี่ยง: ระดับ {FEET_UP_M} หน้า-หลัง {FEET_FWD_M} กว้าง {FEET_LAT_M}"))
+        for kind in ("pose_lost", "feet_low_vis", "feet_not_level", "feet_staggered", "feet_width"):
             ev = [d for d in data if d["kind"] == kind]
             tot = sum(d["duration_s"] for d in ev)
             lines.append(f"- {kind}: {len(ev)} ครั้ง รวม {tot:.1f} วินาที" + (
