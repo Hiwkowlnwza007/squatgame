@@ -658,6 +658,9 @@ def build_parser():
     # เหลือมุมเดียวคือ oblique (กล้องเฉียง 30-45°) — เก็บ --mode ไว้ให้สคริปต์เดิมที่ส่ง --mode oblique ยังรันได้
     ap.add_argument("--mode", default="oblique", choices=["oblique"], help="มีมุมเดียว: oblique")
     ap.add_argument("--udp", default=None, help="host:port ที่ส่ง event ให้เกม (เช่น 127.0.0.1:5005)")
+    ap.add_argument("--flip-source", action="store_true",
+                    help="พลิกภาพจากกล้องซ้าย-ขวาก่อนใช้ — ใช้เมื่อกล้อง/ไดรเวอร์ทำภาพกลับด้านมาให้แล้ว "
+                         "(อาการ: ยกมือขวาแล้วภาพในหน้าต่างเกมยกด้านซ้าย) เกมสมมติว่ากล้องส่งภาพปกติแล้วพลิกเป็นกระจกเอง")
     ap.add_argument("--headless", action="store_true", help="ไม่เปิดหน้าต่าง (ทดสอบกับคลิป)")
     ap.add_argument("--auto-baseline", action="store_true", help="(เฉพาะคลิป) หาค่าฐานจากคลิปเอง ข้ามเมนู/Calibrate")
     ap.add_argument("--start-now", action="store_true", help="ข้ามเมนู ไป PREP เลย")
@@ -757,6 +760,8 @@ def main(argv=None, source=None):
                     app.fps = 0.9 * app.fps + 0.1 * float(np.clip(1.0 / (t - prev_t), 5, 60))
                 prev_t = t
                 app.last_t = t
+                if args.flip_source:
+                    frame = cv2.flip(frame, 1)               # ยกเลิกการกลับด้านที่กล้อง/ไดรเวอร์ทำมา (ก่อนตรวจท่า/แสดงผล/ตัดคลิป)
                 try:
                     app._frame_for_ring = frame
                     rgb = to_model_rgb(frame)              # ฟังก์ชันเดียวกับเครื่องมือจูน (ความละเอียดเท่ากัน)
