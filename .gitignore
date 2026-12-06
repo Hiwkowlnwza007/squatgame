@@ -9,3 +9,4 @@ eval_run.log
 highlight_set.mp4
 eval_run*.log
 .claude/settings.local.json
+compare_logs/

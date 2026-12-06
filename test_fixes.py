@@ -219,7 +219,7 @@ def main():
         pass
     ok &= check("use_profile มุมผิด → โยน ValueError แต่ TH ไม่ถูกล้างทิ้ง", sc.TH == keep and len(sc.TH) > 0)
     ok &= check("th_for / Calibrator: มุมที่ถูกเอาออกหรือพิมพ์ผิดโยน ValueError (ไม่ถอยไปเกณฑ์ผสมเงียบๆ), None = oblique",
-                raises(sc.th_for, "front") and raises(sc.th_for, "xyz") and raises(sc.Calibrator, "front_side")
+                raises(sc.th_for, "front_side") and raises(sc.th_for, "xyz") and raises(sc.Calibrator, "front_side")
                 and sc.th_for(None) == sc.th_for("oblique"))
     # ท่าย่อเร็วที่กล้องสุ่มเห็นแค่ 2 เฟรม (ช่วง <MIN_DOWN_S) ต้องไม่หายเงียบ
     def fd_at(t, rel):
@@ -249,8 +249,8 @@ def main():
     for t, r in seq2:
         trk2.update(fd_at(t, r), t)
     ok &= check("ย่อตื้น (0.75 แค่ 2 เฟรมสั้นๆ) ไม่นับเป็นรอบ — กันสัญญาณรบกวน", trk2.rep_count == 0, str(trk2.rep_count))
-    ok &= check("เหลือเฉพาะโปรไฟล์ oblique (TH_MODE / AXIS_QUALITY)",
-                list(sc.TH_MODE) == ["oblique"] and list(sc.AXIS_QUALITY) == ["oblique"])
+    ok &= check("โปรไฟล์: oblique (ของเกม) + front (ทดลอง เปิดผ่าน compare_cams.py เท่านั้น ไม่ผ่าน --mode)",
+                list(sc.TH_MODE) == ["front", "oblique"] and list(sc.AXIS_QUALITY) == ["front", "oblique"])
 
     # 12) ผลตรวจรอบ 2 (reviewer) — แต่ละเคสคือบั๊กที่ยืนยันแล้วก่อนแก้
     # 12.1 คลิปเก่าถูกล้างตอนเริ่มเซสชัน (ไม่เก็บภาพผู้เล่นข้ามเซสชัน) และไม่ลบไฟล์อื่น
