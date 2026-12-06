@@ -225,7 +225,7 @@ def _decode(jpg, size):
 
 def iter_clip_frames(entries, annotations, rep_id, size=None):
     """สร้างเฟรมของคลิป (generator) — ทำให้อ่านทันกว่าเล่นจริง:
-    - สโลว์ SLOW เท่า (ผสมเฟรมให้ลื่น)
+    - สโลว์ SLOW เท่า (แสดงเฟรมจริงซ้ำ ไม่ผสมเฟรม เพื่อไม่ให้เกิดภาพซ้อน)
     - หยุดภาพ HOLD_S วินาทีที่จุดผิดชัดสุด (สูงสุด MAX_FREEZES จุด) พร้อมสปอตไลต์วงแดงเต้นๆ ที่จุดผิด
     - ป้ายสั้นๆ ที่จุดผิด + ข้อความ 3 บรรทัด: ผิดอะไร / ตัวเลข / แก้ยังไง"""
     if not entries:
@@ -253,9 +253,12 @@ def iter_clip_frames(entries, annotations, rep_id, size=None):
         i0 = max(i1 - 1, 0)
         i1 = min(i1, len(times) - 1)
         k = float(np.clip((ts - times[i0]) / max(times[i1] - times[i0], 1e-6), 0, 1)) if i1 != i0 else 0.0
-        img = img_at(i0).copy() if k < 0.02 else cv2.addWeighted(img_at(i0), 1 - k, img_at(i1), k, 0)
-        lm = _lerp_lm(lms[i0], lms[i1], k)
-        vis = viss[i0] if viss[i0] is not None else viss[i1]
+        # ใช้เฟรมจริงที่ใกล้ที่สุดเฟรมเดียว (ไม่ผสมสองเฟรม): การผสมที่สโลว์ 0.4 ทำให้ตัวคนเป็นภาพซ้อน "แยกร่าง"
+        # เมื่อกล้องจับได้แค่ ~10-20 fps; ภาพจึงกระตุกเล็กน้อยแต่คมและโครงกระดูกตรงกับตัวคน
+        j = i1 if k >= 0.5 else i0
+        img = img_at(j).copy()
+        lm = lms[j]
+        vis = viss[j] if viss[j] is not None else viss[i0 if j == i1 else i1]
         return img, lm, vis
 
     # จุดหยุดภาพ: เรียงตามเวลา เอาไม่เกิน MAX_FREEZES จุด
