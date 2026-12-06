@@ -1,4 +1,4 @@
-"""fetch_dataset.py — โหลดเฉพาะคลิปสควอชของ N คนแรกจากชุดข้อมูล Mendeley (CC BY 4.0, ดู testclips/mendeley/ATTRIBUTION.md)
+"""fetch_dataset.py — โหลดเฉพาะคลิปสควอชมุม diagonal (เฉียง) ของ N คนแรก (ข้ามคลิปที่มีอยู่แล้ว)จากชุดข้อมูล Mendeley (CC BY 4.0, ดู testclips/mendeley/ATTRIBUTION.md)
 โดยสตรีมจาก zip ซ้อน zip แล้วหยุดเมื่อครบ ไม่ต้องโหลดทั้งชุด (~9 GB)  ใช้: py fetch_dataset.py 12 (ใน .venv)
 ใช้เวลาราว 20 วินาทีต่อคน (~140 MB/คน ที่ต้องรับผ่านเครือข่าย) ต้องมี remotezip + stream-unzip (อยู่ใน requirements.txt)
 หมายเหตุ: เส้นทางดาวน์โหลดของ Mendeley อาจเปลี่ยน/ล่มได้ (ตอนเขียนลิงก์ไฟล์เดี่ยวตอบ 502 ต้องใช้ endpoint zip รวม)"""
@@ -38,7 +38,9 @@ with RemoteZip(loc) as z:
                     print(f"[{time.time()-t0:5.0f}s {nbytes/1e6:7.0f} MB] เริ่ม {subj}", flush=True)
                 if len(seen_subjects) > N_SUBJECTS:
                     break
-                if name.lower().endswith(".mp4") and "squat" in name.lower():
+                # เก็บเฉพาะมุม diagonal (= มุมเฉียงที่โปรเจกต์ใช้) ข้าม front/side และไฟล์ที่มีอยู่แล้ว
+                lname = name.lower()
+                if lname.endswith(".mp4") and "squat" in lname and "diagonal" in lname                         and not (OUT / Path(name).name).exists():
                     dst = OUT / Path(name).name
                     with open(dst, "wb") as out:
                         for p in parts:
