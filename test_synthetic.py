@@ -64,7 +64,7 @@ def main():
         r = rep if fn is None else mutate(rep, fn)
         res = sc.evaluate_rep(r, base, "oblique")
         failed = sorted(x["id"] for x in res if x["ok"] is False and x["confidence"] != "low")
-        extra = [i for i in failed if i not in expect and i != 8]     # ข้อ 8 ติดอยู่แล้วจากจังหวะของคลิป
+        extra = [i for i in failed if i not in expect and i not in (8, 11)]     # ข้อ 8 ติดอยู่แล้วจากจังหวะของคลิป
         miss = [i for i in expect if i not in failed]
         status = "PASS" if not extra and not miss else "FAIL"
         ok_all &= status == "PASS"

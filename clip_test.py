@@ -45,7 +45,7 @@ def extract_raws(video_path: str):
     return raws, fps
 
 
-def run(video_path: str, mode: str = "oblique", verbose: bool = True):
+def run(video_path: str, mode: str = "oblique", verbose: bool = True, partial: bool = False):
     raws, fps = extract_raws(video_path)
     found = sum(r is not None for r in raws)
     base = sc.calibrate_offline([r for r in raws if r is not None], mode)
@@ -57,7 +57,7 @@ def run(video_path: str, mode: str = "oblique", verbose: bool = True):
         return out
     out["fwd_known"] = base.fwd_known
     out["base"] = {k: round(v, 3) for k, v in base.feat.items() if np.isfinite(v)}
-    tracker = sc.RepTracker()
+    tracker = sc.RepTracker(accept_partial=partial)
     for i, raw in enumerate(raws):
         t = i / fps
         fd = sc.to_player(raw, base) if raw is not None and sc.core_visible(raw.vis) else None
@@ -65,6 +65,9 @@ def run(video_path: str, mode: str = "oblique", verbose: bool = True):
         if rep is not None:
             results = sc.evaluate_rep(rep, base, mode)
             out["reps"].append(sc.rep_payload(tracker.rep_count, rep, results, base=base))
+    tail = tracker.flush()                       # partial=True: คลิปตัดก่อนยืนสุด → ประเมินเท่าที่มี
+    if tail is not None:
+        out["reps"].append(sc.rep_payload(tracker.rep_count, tail, sc.evaluate_rep(tail, base, mode), base=base))
     out["rep_count"] = tracker.rep_count
     if verbose:
         print(f"{video_path}: frames={len(raws)} pose={found} reps={tracker.rep_count} fwd_known={base.fwd_known}")

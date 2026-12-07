@@ -11,3 +11,4 @@ eval_run*.log
 .claude/settings.local.json
 probe_logs/
 compare_logs/
+try_clip/

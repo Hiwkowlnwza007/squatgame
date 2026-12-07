@@ -544,12 +544,12 @@ def main():
 
     # 17) โหมดสอน (tutorial): เกมเลือกได้ว่าตรวจข้อไหน (1 → 1,2 → 1,2,3 ...)
     steps = sc.tutorial_steps()
-    ok &= check("tutorial_steps: 10 ขั้น ขั้น N ตรวจข้อ 1..N สะสม และมีข้อความครบ",
-                len(steps) == 10 and all(st["check_ids"] == list(range(1, st["step"] + 1)) and st["goal"] and st["how_to"]
+    ok &= check("tutorial_steps: 11 ขั้น ขั้น N ตรวจข้อ 1..N สะสม และมีข้อความครบ",
+                len(steps) == 11 and all(st["check_ids"] == list(range(1, st["step"] + 1)) and st["goal"] and st["how_to"]
                                          and st["name"] for st in steps))
-    ok &= check("normalize_check_ids: รับเลข 1-10, ปฏิเสธค่าแปลก/ว่าง",
+    ok &= check("normalize_check_ids: รับเลข 1-11, ปฏิเสธค่าแปลก/ว่าง",
                 sc.normalize_check_ids([3, 1, 1]) == [1, 3] and sc.normalize_check_ids([0]) is None
-                and sc.normalize_check_ids([11]) is None and sc.normalize_check_ids([]) is None
+                and sc.normalize_check_ids([12]) is None and sc.normalize_check_ids([]) is None
                 and sc.normalize_check_ids("x") is None and sc.normalize_check_ids(None) is None)
     with tempfile.TemporaryDirectory() as tmp:
         app = make_app(tmp)
@@ -565,7 +565,7 @@ def main():
         ok &= check("set_checks [5,3] → [3,5]", app.active_checks == [3, 5])
         app.command("get_tutorial", 1.4)
         ev = [e for e in app.out.log if e["type"] == "tutorial_steps"]
-        ok &= check("get_tutorial ส่งครบ 10 ขั้น", len(ev) == 1 and len(ev[0]["steps"]) == 10)
+        ok &= check("get_tutorial ส่งครบ 11 ขั้น", len(ev) == 1 and len(ev[0]["steps"]) == 11)
         app.command("all_checks", 1.5)
         ok &= check("all_checks → กลับไปตรวจครบ (None)", app.active_checks is None)
         json.dumps(list(app.out.log), ensure_ascii=False, allow_nan=False)
@@ -602,7 +602,9 @@ def main():
     ok &= check("detail_text: ความลึกบอกเป็น ซม. ที่ต้องย่อเพิ่ม (0.05 ม. = 5 ซม.)", "5 ซม." in texts[7], texts[7])
     ok &= check("detail_text: ไม่มีค่า/ข้ออื่น → None (ไม่ล้ม)", sc.detail_text({"id": 5, "value": 0.3, "issues": ["เข่าหุบ"]}) is None
                 and sc.detail_text({"id": 1, "value": None, "issues": []}) is None)
+    _pen_saved, sc.PENALIZED_IDS = sc.PENALIZED_IDS, None          # ข้อ 1 ปกติไม่นับโทษแล้ว (เกณฑ์เทรนเนอร์) → ปิดตัวกรองชั่วคราวเพื่อทดสอบรูปแบบ payload
     pl = sc.rep_payload(1, sc.Rep([], 0.0), [sc._res(1, False, "medium", ["ก้มหน้ามากเกินไป"], [0.0, 1.0], TH_["head_down_deg"] + 20)])
+    sc.PENALIZED_IDS = _pen_saved
     ann = pl["annotations"][0] if pl["annotations"] else {}
     ok &= check("payload: detail เป็นคำธรรมดา และเก็บข้อความเทคนิคไว้ที่ detail_tech (ไว้จูน)",
                 ann.get("detail") and "°" not in ann["detail"] and "°" in (ann.get("detail_tech") or ""), str(ann))
@@ -769,6 +771,26 @@ def main():
     ok &= check("captions: ช่วงหยุดภาพของข้อหนึ่งไม่ทับซ้อนช่วงของอีกข้อ",
                 not (c8["start_s"] < c5["freeze_end_s"] and c5["freeze_start_s"] < c8["end_s"]) or c8["end_s"] <= c5["freeze_start_s"] or c8["start_s"] >= c5["freeze_end_s"],
                 f"8:{c8['start_s']}-{c8['end_s']} 5 freeze:{c5['freeze_start_s']}-{c5['freeze_end_s']}")
+
+    # 18) เกณฑ์เทรนเนอร์: นับโทษเฉพาะเข่า(5)/ความลึก(9)/ระยะเท้า(11); ความลึก ~0.05; ระยะเท้าเทียบไหล่
+    res_t = [sc._res(1, False, "high", ["x"], [0, 1], 40.0), sc._res(9, False, "high", ["y"], [0, 1], 0.1),
+             sc._res(5, False, "medium", ["z"], [0, 1], 0.2), sc._res(11, False, "low", ["w"], [0, 1], 1.5)]
+    ok &= check("penalties(): เฉพาะข้อ 5/9/11 ที่ผิด+ความเชื่อถือ ≥ medium (ข้อ 1 ไม่นับ, ข้อ 11 low ไม่นับ)",
+                sorted(r["id"] for r in sc.penalties(res_t)) == [5, 9] and sc.PENALIZED_IDS == (5, 9, 11))
+    ok &= check("ข้อ 9 (oblique) เกณฑ์ 0.05: ท่าถูก 0.03 ผ่าน / ท่าตื้น 0.07 ไม่ผ่าน",
+                sc.th_for("oblique")["depth_hip_above_knee_m"] == 0.05)
+
+    def stance_rep(ratio):
+        fr = []
+        for k in range(20):
+            P = np.zeros((33, 3)); P[sc.L_SH] = (-0.15, 1.4, 0); P[sc.R_SH] = (0.15, 1.4, 0)
+            P[sc.L_ANK] = (-0.15 * ratio, 0, 0); P[sc.R_ANK] = (0.15 * ratio, 0, 0)
+            fr.append(sc.FrameData(k / 30, P, np.ones(33), 1.0, None))
+        return sc.Rep(fr, 0.0)
+    sc.use_profile("oblique")
+    r_ok, r_wide, r_narrow = (sc.check_11_stance(stance_rep(x), None, "oblique") for x in (0.9, 1.5, 0.3))
+    ok &= check("ข้อ 11: เท้า 0.9 เท่าไหล่ผ่าน / 1.5 กว้างเกิน / 0.3 ชิดเกิน",
+                r_ok["ok"] is True and r_wide["ok"] is False and r_narrow["ok"] is False, f"{r_ok['value']:.2f} {r_wide['value']:.2f} {r_narrow['value']:.2f}")
 
     print("\nผลรวม:", "ผ่านทั้งหมด" if ok else "มีข้อไม่ผ่าน")
     sys.exit(0 if ok else 1)

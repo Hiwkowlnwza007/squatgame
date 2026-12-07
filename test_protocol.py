@@ -7,6 +7,7 @@
 """
 import json
 import math
+import squat_criteria as sc
 import socket
 import sys
 import tempfile
@@ -125,8 +126,8 @@ def validate(raw, clips_dir, no_turns):
             problems.append(f"rep #{e.get('rep_id')}: quality แปลก {e.get('quality')!r}")
         if e.get("correct") != (not e.get("penalty_ids")):
             problems.append(f"rep #{e.get('rep_id')}: correct ไม่ตรงกับ penalty_ids")
-        if len(e.get("checks", [])) != 10:
-            problems.append(f"rep #{e.get('rep_id')}: checks ไม่ครบ 10 ข้อ")
+        if len(e.get("checks", [])) != len(sc.NAMES_TH):
+            problems.append(f"rep #{e.get('rep_id')}: checks ไม่ครบ {len(sc.NAMES_TH)} ข้อ")
         for c in e.get("checks", []):
             for k, tp in CHECK_FIELDS.items():
                 if k not in c or not isinstance(c[k], tp):

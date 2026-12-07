@@ -302,7 +302,7 @@ class App:
             return True
         if cmd == "all_checks":
             self.active_checks, self.last_rep = None, None
-            self.out.emit({"type": "checks_set", "check_ids": list(range(1, 11)), "t": round(t, 3)})
+            self.out.emit({"type": "checks_set", "check_ids": sorted(sc.NAMES_TH), "t": round(t, 3)})
             return True
         if cmd == "tutorial_step":
             steps = sc.tutorial_steps()

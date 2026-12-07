@@ -78,7 +78,16 @@ TH = {
     # 10 จังหวะขึ้น: เวลาขึ้นสั้นสุด (วินาที) / ลำตัวโน้มเพิ่มช่วงต้นการขึ้น (องศา)
     "ascent_min_s": 0.5,
     "ascent_lean_gain_deg": 15.0,
+    # 11 ระยะเท้า (เกณฑ์เทรนเนอร์): ระยะข้อเท้า÷ระยะไหล่ ตอนยืน — เทรนเนอร์ว่า "กางประมาณสะโพก ไม่เกินหัวไหล่"
+    # (สะโพกกว้าง ~0.7 ของไหล่ → ต่ำสุด 0.5; เกินไหล่ 25% = เผื่อค่าวัดคลาด) ค่าตั้งต้น คลิปทดลอง 18 คลิปได้ 0.82-1.03 ทั้งหมด ยังไม่มีตัวอย่างผิดจริง
+    "stance_ratio_max": 1.25,
+    "stance_ratio_min": 0.5,
 }
+
+# ข้อที่ "นับโทษ" ได้จริง = เกณฑ์ของเทรนเนอร์ (2026-12-08): เข่า(5) ความลึก(9) ระยะเท้า(11)
+# ข้ออื่นของเปเปอร์ Myer ยังคำนวณและส่งในผล (checks) เป็นข้อมูลประกอบ แต่ไม่หักดาเมจ/ไม่ขึ้น Coach card/คลิปรีเพลย์
+# ถ้าอยากกลับไปนับโทษทุกข้อ ให้ตั้งเป็น None
+PENALIZED_IDS = (5, 9, 11)
 
 
 # ค่า TH ข้างบนคือ "ค่าเข้ม" (TH_STRICT) ที่ประมาณเอง — ทดสอบกับชุดข้อมูล Mendeley (ท่าสควอชมือถือ 12 คน, ป้าย good/bad
@@ -99,7 +108,10 @@ TH_MODE = {
         #  - torso_lean_deg (TH ส่วนกลาง 55°) **ไม่ปรับ**: ท่าถูกในชุดข้อมูลมีมัธยฐาน 26° P95 52° กว้างกว่าคนในเล่นสด (13-15°)
         #    ลดเกณฑ์ให้จับท่าตั้งใจผิดของคนเดียว (36-47°) จะเตือนเท็จท่าถูก 13-24% ของคนอื่น
         "knee_ratio_drop": 0.10, "knee_in_m": 0.14, "heel_lift_m": 0.08,
-        "descent_min_s": 0.40, "ascent_min_s": 0.35, "depth_hip_above_knee_m": 0.14,
+        # ปรับ 2026-12-08 ตามเทรนเนอร์ "ลงให้อย่างน้อยต้นขาขนานพื้น": depth 0.14→0.05
+        #  - คลิป try_clip (มุมเฉียง 18 คลิป): ท่าถูก ≤0.032 ท่าผิด 0.058-0.141 (ยกเว้น It-3F 0.00 เหตุผลที่ผิดไม่ทราบ) → แยกได้ 8/9 รอบที่วัดได้
+        #  - ตัวอย่างน้อย (2 คน) ป้ายไม่ได้ระบุเหตุผลของ It/neen; ต้องยืนยันด้วยคลิปเพิ่ม
+        "descent_min_s": 0.40, "ascent_min_s": 0.35, "depth_hip_above_knee_m": 0.05,
     },
 }
 _ACTIVE_PROFILE = {"mode": None}
@@ -165,6 +177,7 @@ TIPS_TH = {
     8: "ย่อลงช้าๆ ควบคุมจังหวะ อย่าทิ้งตัวลง",
     9: "ย่อให้ลึกขึ้นอีกนิด ให้ต้นขาใกล้ขนานพื้น",
     10: "ดันตัวขึ้นช้าๆ อย่างควบคุม อย่าเด้งตัวขึ้น",
+    11: "ยืนกางเท้าประมาณช่วงสะโพก ไม่กว้างเกินช่วงไหล่",
 }
 # คำแนะนำเฉพาะปัญหา (เลือกตามข้อความใน issues) — ข้อที่ผิดได้หลายแบบต้องบอกวิธีแก้ให้ตรงกับที่ผิดจริง
 # (เดิมใช้ tip เดียวต่อข้อ เช่น ข้อ 10 ผิดเพราะ "ลุกเร็ว" แต่ tip พูดเรื่อง "สะโพกขึ้นก่อนไหล่")
@@ -187,6 +200,7 @@ def tip_for(r: dict) -> str:
 NAMES_TH = {
     1: "ศีรษะ", 2: "อก", 3: "ลำตัว", 4: "สะโพก", 5: "เข่าด้านหน้า",
     6: "หน้าแข้ง", 7: "เท้า", 8: "จังหวะลง", 9: "ความลึก", 10: "จังหวะขึ้น",
+    11: "ระยะเท้า",
 }
 
 # ---- โหมดสอน (tutorial) --------------------------------------------------------------------------
@@ -204,6 +218,7 @@ TUTORIAL_GOALS = {
     8: "จังหวะลง: ย่อลงอย่างควบคุม ไม่ทิ้งตัวลงเร็วเกินไป",
     9: "ความลึก: ย่อให้ลึกพอ ต้นขาใกล้ขนานพื้น",
     10: "จังหวะขึ้น: ดันตัวขึ้นอย่างควบคุม สะโพกกับไหล่ขึ้นพร้อมกัน",
+    11: "ระยะเท้า: ยืนกางเท้าประมาณช่วงสะโพก ไม่กว้างเกินช่วงไหล่ (เกณฑ์เทรนเนอร์)",
 }
 
 
@@ -542,7 +557,8 @@ class RepTracker:
     """ป้อนเฟรมทีละเฟรม (FrameData หรือ None ถ้าตรวจจับไม่ได้)
     update() คืน Rep เมื่อจบ 1 รอบ มิฉะนั้นคืน None"""
 
-    def __init__(self, preroll_s: float = 2.0):
+    def __init__(self, preroll_s: float = 2.0, accept_partial: bool = False):
+        self.accept_partial = accept_partial      # ใช้ตอนประเมินคลิปทดลองที่ตัดไม่ครบรอบ (ไม่เคยใช้ในเกม): นับรอบที่เริ่มกลางรอบ/จบไม่ถึงท่ายืน เท่าที่มีเฟรม
         self.phase = "READY"
         self.rep_count = 0
         self.tracking_lost = False
@@ -562,7 +578,7 @@ class RepTracker:
         """ล้างสถานะชั่วคราว (พัก/กล้องหลุด/เทิร์นใหม่) แต่ **ไม่รีเซ็ตจำนวนรอบ** — rep_id ต้องไม่ซ้ำตลอดเซสชัน
         (ไม่งั้นชื่อคลิป/ประวัติเทิร์นชนกัน)"""
         count = self.rep_count
-        self.__init__(self.preroll_s)
+        self.__init__(self.preroll_s, self.accept_partial)
         self.rep_count = count
 
     def update(self, fd: FrameData | None, t: float):
@@ -630,6 +646,17 @@ class RepTracker:
             self._down_since, self._down_n = None, 0
         return None
 
+    def flush(self):
+        """ปลายคลิป: ถ้ายังย่ออยู่ (คลิปตัดก่อนยืนสุด) และเปิด accept_partial → ส่งรอบเท่าที่มี (ใช้กับคลิปทดลองเท่านั้น)"""
+        if not (self.accept_partial and self.phase == "DOWN" and len(self._rep) >= 5):
+            return None
+        rep = Rep(self._rep, self._invalid / max(len(self._rep), 1))
+        self.phase, self._rep, self._pre = "READY", [], []
+        if rep.invalid_frac > MAX_INVALID_FRAC:
+            return None
+        self.rep_count += 1
+        return rep
+
     def _finish(self, t):
         rep = Rep(self._rep, self._invalid / max(len(self._rep), 1))
         self.phase = "READY"
@@ -638,7 +665,7 @@ class RepTracker:
         self._rep = []
         self._down_since, self._down_n = None, 0
         self._last_end_t = t
-        if self._skip_rep:
+        if self._skip_rep and not self.accept_partial:
             self.last_reject = "started_mid_rep"      # ไม่เคยเห็นท่ายืนก่อนลง
             return None
         if rep.frames and rep.frames[-1].t - rep.frames[0].t < MIN_REP_S:
@@ -966,9 +993,35 @@ def check_10_ascent(rep, base, mode):
     return _res(10, True, conf, value=dur)
 
 
+def check_11_stance(rep, base, mode):
+    """ระยะเท้า (เกณฑ์เทรนเนอร์): ระยะข้อเท้า÷ระยะไหล่ ตอนยืน (เฟรมที่ตัวสูงสุด 25% ของรอบ) ต้องอยู่ช่วง stance_ratio_min..max
+    วัดระยะ 3 มิติในแกนผู้เล่น (ไม่ขึ้นกับทิศกล้อง) เทียบกับไหล่ของคนเดียวกัน"""
+    P, vis, t, rel = rep.arrays()
+    ok_v = (np.isfinite(rel) & (vis[:, L_ANK] >= 0.5) & (vis[:, R_ANK] >= 0.5)
+            & (vis[:, L_SH] >= 0.5) & (vis[:, R_SH] >= 0.5))
+    if ok_v.sum() < 3:
+        return _unknown(11)
+    idx = np.flatnonzero(ok_v)
+    top = idx[rel[idx] >= np.quantile(rel[idx], 0.75)]
+    ank = np.linalg.norm(P[top, L_ANK] - P[top, R_ANK], axis=1)
+    sh = np.linalg.norm(P[top, L_SH] - P[top, R_SH], axis=1)
+    good = np.isfinite(ank) & np.isfinite(sh) & (sh > 0.05)
+    if good.sum() < 3:
+        return _unknown(11)
+    ratio = float(np.median(ank[good] / sh[good]))
+    span = [float(t[top[good][0]]), float(t[top[good][-1]])]
+    conf = _conf(mode, "lat")
+    if ratio > TH["stance_ratio_max"]:
+        return _res(11, False, conf, ["เท้ากางกว้างเกินไหล่"], span, ratio)
+    if ratio < TH["stance_ratio_min"]:
+        return _res(11, False, conf, ["เท้าชิดกันเกินไป"], span, ratio)
+    return _res(11, True, conf, value=ratio)
+
+
 CHECKS = (
     check_01_head, check_02_chest, check_03_torso, check_04_hips, check_05_knees_front,
     check_06_shins, check_07_feet, check_08_descent, check_09_depth, check_10_ascent,
+    check_11_stance,
 )
 
 
@@ -990,8 +1043,9 @@ def evaluate_rep(rep: Rep, base: Baseline, mode: str | None = None) -> list:
 
 
 def penalties(results: list) -> list:
-    """เฉพาะข้อที่ผิดจริง (ok=False) และความเชื่อถือ >= medium"""
-    return [r for r in results if r["ok"] is False and CONF_RANK[r["confidence"]] >= CONF_RANK["medium"]]
+    """เฉพาะข้อที่ผิดจริง (ok=False) ความเชื่อถือ >= medium และเป็นข้อที่นับโทษ (PENALIZED_IDS)"""
+    return [r for r in results if r["ok"] is False and CONF_RANK[r["confidence"]] >= CONF_RANK["medium"]
+            and (PENALIZED_IDS is None or r["id"] in PENALIZED_IDS)]
 
 
 def rep_quality(results: list) -> tuple[str, float]:
