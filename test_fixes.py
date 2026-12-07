@@ -930,7 +930,9 @@ def main():
     real_extract = ct.extract_raws
     ct.extract_raws = lambda path, rotate=0, flip=False: (seen.update(rotate=rotate, flip=flip) or ([], 30.0))
     try:
-        sd.main(["--source", "try_clip/It-1F.mp4", "--auto-baseline", "--headless", "--quiet", "--rotate", "90", "--flip-source"])
+        with tempfile.TemporaryDirectory() as tmp_ab:          # ห้ามแตะ clips\ ของผู้ใช้
+            sd.main(["--source", "try_clip/It-1F.mp4", "--auto-baseline", "--headless", "--quiet", "--rotate", "90",
+                     "--flip-source", "--clips-dir", tmp_ab, "--no-clips"])
     except RuntimeError:
         pass
     finally:
@@ -948,9 +950,28 @@ def main():
             res = c.add(wide_raw(i / 30, half))
             if res is not None:
                 break
-        ok &= check(f"Calibrate: {label}", (res is not None) == expect_ok, c.message)
+        ok &= check(f"Calibrate (3 วิแรก): {label}", (res is not None) == expect_ok, c.message)
         if not expect_ok:
             ok &= check(f"  ข้อความตอน Calibrate ({label}) พูดถึงช่วงสะโพก/ไหล่", "สะโพก" in c.message, c.message)
+
+    # ด่านระยะเท้าใช้มัธยฐานหน้าต่าง: สไปก์ข้อเท้าเฟรมเดียวไม่ทำให้ค้าง; ratio ผิดคงที่ยังถูกปฏิเสธจนรอนาน แล้วปล่อยผ่าน (ข้อ 11 ตัดสินตอนเล่น)
+    c = sc.Calibrator("oblique")
+    res, n_done = None, None
+    for i in range(150):
+        res = c.add(wide_raw(i / 30, 0.40 if i % 10 == 5 else 0.17))      # ratio 0.85 สลับสไปก์ 2.0 ทุก 10 เฟรม
+        if res is not None:
+            n_done = i
+            break
+    ok &= check("Calibrate: ratio 0.85 + สไปก์ 2.0 ทุก 10 เฟรม → ผ่าน (ไม่ค้าง)", res is not None, (n_done, c.message))
+    for half, label in ((0.28, "1.4"), (0.08, "0.4")):
+        c = sc.Calibrator("oblique")
+        done_t = None
+        for i in range(30 * 12):
+            if c.add(wide_raw(i / 30, half)) is not None:
+                done_t = i / 30
+                break
+        ok &= check(f"Calibrate: ratio {label} คงที่ → ปฏิเสธจนเลย CALIB_STANCE_WAIT_S ({sc.CALIB_STANCE_WAIT_S:.0f} วิ) แล้วปล่อยผ่าน (ออกแบบไว้)",
+                    done_t is not None and done_t >= sc.CALIB_STANCE_WAIT_S, done_t)
 
     # set_rotate ตอน PAUSED: ห้ามออกจากพัก, resume แล้วต้อง Calibrate ใหม่
     with tempfile.TemporaryDirectory() as tmp:
