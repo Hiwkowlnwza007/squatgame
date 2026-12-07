@@ -1,4 +1,4 @@
-"""squat_criteria.py — เกณฑ์ตรวจท่าสควอช 10 ข้อ (อิงรายการของ Myer et al. 2014)
+"""squat_criteria.py — เกณฑ์ตรวจท่าสควอช 11 ข้อ (10 ข้อจาก Myer et al. 2014 + ข้อ 11 ระยะเท้าตามเทรนเนอร์)
 
 หลักการ
 - ใช้ world landmarks (หน่วยเมตร) แปลงเป็นแกนของตัวผู้เล่นเอง: lat (ซ้าย-ขวา), up (ขึ้น), fwd (หน้า)
@@ -454,6 +454,7 @@ class Calibrator:
         self.baseline: Baseline | None = None
         self._nofeet_since: float | None = None
         self._t0: float | None = None          # เวลาที่เริ่มรอ Calibrate (ไว้ผ่อนเกณฑ์นิ่งเมื่อรอนาน)
+        self._stance_t: float | None = None    # เวลาล่าสุดที่ถูกด่านระยะเท้าบล็อก: ด่านเข่า/ผ่อนความนิ่ง นับเวลาจากตรงนี้ (ไม่ใช่เวลาที่ยืนกว้างอยู่)
         self.stance_ratio: float | None = None  # มัธยฐาน ratio ระยะเท้า ตอน Calibrate สำเร็จ (ส่งใน event calibrated)
         self._ratios: list[float] = []         # ratio ระยะเท้า÷ไหล่ ของเฟรมล่าสุด (หน้าต่างเลื่อน)
 
@@ -463,6 +464,7 @@ class Calibrator:
         self._nofeet_since = None
         self._t0 = None
         self._ratios = []
+        self._stance_t = None
         self.stance_ratio = None
 
     @property
@@ -514,6 +516,7 @@ class Calibrator:
             elif med < TH["stance_ratio_min"]:
                 stance_msg = "เท้าชิดเกินไป กางเท้าให้ห่างอีกนิด ประมาณช่วงสะโพก (ไม่เกินช่วงไหล่)"
             if stance_msg:
+                self._stance_t = raw.t
                 self.samples.clear()
                 self.message = stance_msg
                 return None
@@ -521,7 +524,8 @@ class Calibrator:
             return None
         # ต้องยืนเหยียดเข่า ไม่งั้นนิ่งในท่าย่อครึ่งก็ถูกเก็บเป็นค่าฐาน (นับรอบและทุกเกณฑ์จะผิดทั้งเซสชัน)
         # ตัดสินจากมัธยฐานทั้งหน้าต่าง (ไม่ล้างเพราะเฟรมเดียว) และเลิกด่านนี้เมื่อรอนานเกิน CALIB_KNEE_WAIT_S
-        if raw.t - self._t0 < CALIB_KNEE_WAIT_S:
+        t_wait = raw.t - (self._t0 if self._stance_t is None else max(self._t0, self._stance_t))   # เวลารอจริงของด่านเข่า/นิ่ง (เริ่มนับใหม่หลังผ่านด่านระยะเท้า)
+        if t_wait < CALIB_KNEE_WAIT_S:
             knee = float(np.median([min(_knee_angle(s.W, L_HIP, L_KNEE, L_ANK), _knee_angle(s.W, R_HIP, R_KNEE, R_ANK))
                                     for s in self.samples]))
             if knee < CALIB_KNEE_MIN_DEG:
@@ -530,7 +534,7 @@ class Calibrator:
                 return None
         # world landmarks อิงสะโพกเป็นจุดกำเนิดทุกเฟรม → ดูความนิ่งจากตำแหน่งข้อเท้า (เทียบสะโพก)
         ank_pos = np.array([(s.W[L_ANK] + s.W[R_ANK]) / 2 for s in self.samples])
-        relax = min(CALIB_RELAX_MAX, 1.0 + max(0.0, raw.t - self._t0 - CALIB_RELAX_AFTER_S) / CALIB_RELAX_AFTER_S)
+        relax = min(CALIB_RELAX_MAX, 1.0 + max(0.0, t_wait - CALIB_RELAX_AFTER_S) / CALIB_RELAX_AFTER_S)
         if np.ptp(ank_pos, axis=0).max() > CALIB_STILL_M * relax:
             self.samples.pop(0)           # ยังขยับอยู่ → เลื่อนหน้าต่างต่อ
             self.message = "ยืนนิ่งกว่านี้อีกนิด"
@@ -1061,7 +1065,7 @@ CHECKS = (
 # ประเมินทั้งรอบ / ลงโทษ / payload ส่งเกม
 # ---------------------------------------------------------------------------
 def evaluate_rep(rep: Rep, base: Baseline, mode: str | None = None) -> list:
-    """ประเมินครบ 10 ข้อตอนจบรอบ ข้อหนึ่งพังไม่ล้มทั้งเกม"""
+    """ประเมินครบ 11 ข้อตอนจบรอบ ข้อหนึ่งพังไม่ล้มทั้งเกม"""
     mode = mode or base.mode
     use_profile(mode)
     out = []

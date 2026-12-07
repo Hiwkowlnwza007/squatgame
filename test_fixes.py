@@ -1034,6 +1034,73 @@ def main():
                     idx[0]["captions_path"].endswith("rep001.captions.json") and idx[0]["text_burned_in"] is False
                     and idx[1]["captions_path"] is None and idx[1]["text_burned_in"] is True, idx)
 
+    # 24) รอบ 6: ด่านเข่า/นิ่งนับเวลาใหม่หลังติดด่านระยะเท้า; pause ตอน PREP/CALIBRATE; dropped_frames None
+    def bent(r, knee_drop=0.0):
+        """ย่อเข่าเล็กน้อย: ลดมุมเข่าลงเหลือ ~119° โดยขยับข้อเท้าเข้าด้านหน้า (ทำให้ต้นขา-หน้าแข้งงอ)"""
+        for k, a in ((sc.L_KNEE, sc.L_ANK), (sc.R_KNEE, sc.R_ANK)):
+            r.W[k][2] -= 0.28
+        return r
+    ang = sc._knee_angle(bent(standing_raw(0)).W, sc.L_HIP, sc.L_KNEE, sc.L_ANK)
+    ok &= check("(ตัวช่วยเทสต์) เข่างอ ~119° จริง", 110 < ang < 128, ang)
+    fr = [wide_raw(i / 30, 0.28) for i in range(30 * 11)] + [bent(wide_raw((330 + i) / 30, 0.18)) for i in range(30 * 6)]
+    res, msgs, c = run_cal(fr)
+    ok &= check("กว้าง 11 วิ → แก้ ratio แต่เข่างอ ~119° → ไม่ผ่าน (ด่านเข่านับเวลาใหม่ ไม่หมดเวลาไปก่อน)", res is None, c.message)
+    base_bent = [bent(wide_raw(i / 30, 0.18)) for i in range(30 * 6)]
+    res, msgs, c = run_cal(base_bent)
+    ok &= check("ไม่ติดด่านระยะเท้า: เข่างอ 6 วิ ยังไม่ผ่าน (ด่านเข่าเดิม)", res is None, c.message)
+    res, msgs, c = run_cal(base_bent + [bent(wide_raw((180 + i) / 30, 0.18)) for i in range(30 * 6)])
+    ok &= check("ไม่ติดด่านระยะเท้า: เข่างอเกิน 10 วิ ด่านเข่าเลิกเองตามเดิม (ผ่าน)", res is not None, c.message)
+
+    def sway(i, amp):
+        r = wide_raw(i / 30, 0.18)
+        r.W[sc.L_ANK][0] += amp if (i // 3) % 2 else -amp                   # ข้อเท้าซ้ายส่าย
+        return r
+    fr = [wide_raw(i / 30, 0.28) for i in range(30 * 15)] + [sway(450 + i, 0.035) for i in range(30 * 4)]
+    res, msgs, c = run_cal([wide_raw(i / 30, 0.28) for i in range(30 * 15)] + [sway(450 + i, 0.035) for i in range(30 * 4)])
+    ok &= check("กว้าง 15 วิ → แก้ ratio แต่ข้อเท้าส่าย ±3.5 ซม. (ptp 7 ซม.) → ไม่ผ่านด่านนิ่ง (ผ่อนนับจากหลังติดด่านระยะเท้า)", res is None, c.message)
+    res, msgs, c = run_cal([sway(i, 0.035) for i in range(30 * 12)])
+    ok &= check("ไม่ติดด่านระยะเท้า: ข้อเท้าส่าย 7 ซม. รอเกิน 10 วิ ผ่านด้วยการผ่อนความนิ่งเดิม", res is not None, c.message)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        for st0 in ("PREP", "CALIBRATE"):
+            app = make_app(tmp, ("--external-menu",))
+            app.state, app.base = st0, None
+            app.command("pause", 2.0)
+            ok &= check(f"pause ตอน {st0} → PAUSED", app.state == "PAUSED", app.state)
+            app.command("resume", 3.0)
+            ok &= check(f"resume หลังพักตอน {st0} → PREP (ไม่เข้า PLAY ทั้งที่ไม่มี baseline)", app.state == "PREP", app.state)
+            app.state = st0
+            app.control = _FakeControl(ptr_off, "pause")
+            app.step(np.zeros((480, 640, 3), np.uint8), None, 5.0, 5.0)
+            ok &= check(f"ท่ามือ pause ใน external-menu ตอน {st0} ยังถูกเพิกเฉยเหมือนเดิม", app.state == st0, app.state)
+        app = make_app(tmp)
+        app.state = "PAUSED"
+        app.need_recalib = True
+        app.control = _FakeControl(ptr_off, "start")
+        app.step(np.zeros((480, 640, 3), np.uint8), None, 6.0, 6.0)
+        ok &= check("ท่ามือ start ตอน PAUSED (ธง need_recalib) → PREP", app.state == "PREP", app.state)
+
+        class _NoCounterSource:
+            fps, is_live = 30.0, False
+            def read(self): return "end", None, 0.0, 0.0
+            def close(self): pass
+        app = sd.main(["--headless", "--quiet", "--no-clips", "--clips-dir", tmp], source=_NoCounterSource())
+        summ = [e for e in app.out.log if e["type"] == "summary"][0]
+        ok &= check("summary.dropped_frames เป็น None เมื่อแหล่งภาพไม่มีตัวนับ", "dropped_frames" in summ and summ["dropped_frames"] is None, summ)
+
+    # 23) tutorial scored สะท้อน PENALIZED_IDS
+    got = [s_["scored"] for s_ in sc.tutorial_steps()]
+    ok &= check("scored ทั้ง 11 ขั้น = [False]*4 + [True]*7 (PENALIZED_IDS=(5,9,11))", got == [False] * 4 + [True] * 7, got)
+    old_pen = sc.PENALIZED_IDS
+    sc.PENALIZED_IDS = None
+    try:
+        got = [s_["scored"] for s_ in sc.tutorial_steps()]
+        ok &= check("PENALIZED_IDS=None: scored false เฉพาะขั้น 2", [n + 1 for n, v in enumerate(got) if not v] == [2], got)
+    finally:
+        sc.PENALIZED_IDS = old_pen
+    ok &= check("ขั้นที่ scored=false ไม่มีข้อที่นับโทษ (ไม่มีทาง failed)",
+                all(not (set(st["check_ids"]) & set(sc.PENALIZED_IDS)) for st in sc.tutorial_steps() if not st["scored"]))
+
     print("\nผลรวม:", "ผ่านทั้งหมด" if ok else "มีข้อไม่ผ่าน")
     sys.exit(0 if ok else 1)
 

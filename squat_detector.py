@@ -170,7 +170,7 @@ class App:
         self.state_t = 0.0
         self.last_rep = None
         self._rep_active, self._rep_active_set = None, False   # ชุดข้อที่ตรวจ ณ ตอนเริ่มย่อ (เปลี่ยนข้อกลางรอบไม่กระทบรอบนั้น)
-        self.active_checks = None                      # None = ตรวจครบ 10 ข้อ; รายการเลขข้อ = โหมดสอน (เกมสั่งทาง set_checks/tutorial_step)
+        self.active_checks = None                      # None = ตรวจครบ 11 ข้อ; รายการเลขข้อ = โหมดสอน (เกมสั่งทาง set_checks/tutorial_step)
         self.live = {}
         self.lost_since = None
         self.fast_resume = False
@@ -371,8 +371,11 @@ class App:
             return
         if cmd == "start" and st == "MENU":
             self.start_game(t)
-        elif cmd == "pause" and st in ("PLAY", "LOST"):
+        elif cmd == "pause" and st in ("PLAY", "LOST", "PREP", "CALIBRATE"):
             self._interrupt(t, "pause")
+            if st in ("PREP", "CALIBRATE"):              # ยังไม่มี baseline: พักได้ แต่ resume ต้องไป PREP ใหม่ ไม่ใช่ PLAY
+                self.need_recalib = True
+                self.calib.reset()
             self.set_state("PAUSED", t)
         elif cmd == "resume" and st == "PAUSED":
             self.resume_from_pause(t)
@@ -894,15 +897,8 @@ def main(argv=None, source=None):
                         app.recalibrate(t)
                     if key == ord("s") and app.state == "MENU":
                         app.start_game(t)
-                    if key == ord(" ") and app.state in ("PLAY", "PAUSED"):
-                        if app.state == "PLAY":
-                            app._interrupt(t, "pause")
-                        if app.state == "PLAY":
-                            app.set_state("PAUSED", t)
-                        else:
-                            app.resume_from_pause(t)
-                        if app.state == "PLAY":
-                            app.tracker.reset()
+                    if key == ord(" ") and app.state in ("PLAY", "PAUSED", "PREP", "CALIBRATE"):
+                        app.command("resume" if app.state == "PAUSED" else "pause", t)      # ใช้ทางเดียวกับคำสั่งจากเกม
     finally:
         app._interrupt(app.last_t, "quit")             # ปิดโปรแกรมกลางรอบ → ปิด rep_start ที่เปิดค้างด้วย rep_rejected
         if cmd_sock is not None:
