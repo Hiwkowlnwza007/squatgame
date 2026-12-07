@@ -918,7 +918,8 @@ def main(argv=None, source=None):
                             "p95": round(pct(pm, 95), 1), "max": round(max(pm), 1) if len(pm) else None},
                "rep_event_latency_ms": {"n": len(app.rep_latency_ms), "p50": round(pct(app.rep_latency_ms, 50), 1),
                                         "max": round(max(app.rep_latency_ms), 1) if app.rep_latency_ms else None},
-               "dropped_frames": getattr(src, "dropped", 0), "camera_outages": app.camera_outages,
+               "dropped_frames": getattr(src, "dropped", None),   # None = แหล่งภาพนี้ไม่นับ (เช่น พรีวิวของ Unity)
+               "camera_outages": app.camera_outages,
                "reps": app.tracker.rep_count, "turn": app.turns.turn}
     app.out.emit(summary)
     return app

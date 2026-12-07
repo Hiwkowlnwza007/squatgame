@@ -210,7 +210,7 @@ NAMES_TH = {
 }
 
 # ---- โหมดสอน (tutorial) --------------------------------------------------------------------------
-# เกมสอนทีละข้อ: ขั้น 1 = ตรวจข้อ 1, ขั้น 2 = ข้อ 1+2, ขั้น 3 = ข้อ 1+2+3 ... ขั้น 10 = ครบ 10 ข้อ
+# เกมสอนทีละข้อ: ขั้น 1 = ตรวจข้อ 1, ขั้น 2 = ข้อ 1+2, ขั้น 3 = ข้อ 1+2+3 ... ขั้น 11 = ครบ 11 ข้อ
 # Python ให้ "ข้อความ + ตัวเลือกว่าตรวจข้อไหน" ส่วนภาพสาธิต/แอนิเมชันท่าที่ถูก เกม (Unity) เป็นคนทำและแสดงเอง
 # ข้อความ goal เป็นร่าง (ให้คนที่รู้เรื่องท่าสควอชตรวจก่อนใช้จริง เหมือน TIPS_TH)
 TUTORIAL_GOALS = {
@@ -228,10 +228,18 @@ TUTORIAL_GOALS = {
 }
 
 
+def _step_scored(n: int) -> bool:
+    """ขั้น n (ตรวจข้อ 1..n) "มีข้อที่หักคะแนนได้" ไหม: ถ้า PENALIZED_IDS ตั้งไว้ = มีข้อใน 1..n อยู่ใน PENALIZED_IDS
+    (ขั้นที่ scored=False ไม่มีทาง failed); ถ้า None (นับโทษทุกข้อ) = เหมือนเดิม คือทุกขั้นยกเว้นขั้น 2 (อกวัดตรงไม่ได้)"""
+    if PENALIZED_IDS is None:
+        return n != 2
+    return any(i in PENALIZED_IDS for i in range(1, n + 1))
+
+
 def tutorial_steps() -> list:
     """รายการขั้นสอนทั้งหมด (ส่งให้เกมครั้งเดียวตอนเริ่ม): step N ตรวจข้อ 1..N สะสม"""
     return [{"step": n, "check_ids": list(range(1, n + 1)), "new_check_id": n, "name": NAMES_TH[n],
-             "goal": TUTORIAL_GOALS[n], "how_to": TIPS_TH[n], "scored": n != 2}
+             "goal": TUTORIAL_GOALS[n], "how_to": TIPS_TH[n], "scored": _step_scored(n)}
             for n in range(1, len(NAMES_TH) + 1)]
 
 
@@ -262,7 +270,7 @@ def step_status(results: list, penalty_ids: list, fwd_known: bool = True) -> tup
 
 
 def normalize_check_ids(ids) -> list | None:
-    """รับ list ของเลขข้อ (1-10) คืนรายการที่เรียงและไม่ซ้ำ หรือ None ถ้าไม่ถูกต้อง/ว่าง (ไม่รับสตริง/dict/ค่าที่ไม่ใช่จำนวนเต็ม)"""
+    """รับ list ของเลขข้อ (1-11) คืนรายการที่เรียงและไม่ซ้ำ หรือ None ถ้าไม่ถูกต้อง/ว่าง (ไม่รับสตริง/dict/ค่าที่ไม่ใช่จำนวนเต็ม)"""
     if not isinstance(ids, (list, tuple)):
         return None
     nums = [as_int(i) for i in ids]

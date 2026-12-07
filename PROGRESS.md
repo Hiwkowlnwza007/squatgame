@@ -495,3 +495,9 @@ reviewer ตรวจซ้ำการแก้ของรอบ 6: ยืน�
 
 ## 2026-12-08 — ปรับ CLAUDE.md ให้ตรงสถานะจริง
 - เกณฑ์ที่นับโทษ = เทรนเนอร์ 3 ข้อ (PENALIZED_IDS 5/9/11), ข้อ 11 + ลึกเกินนอกรายการ Myer ตั้งใจเพิ่ม; Unity ทำโดยเพื่อน ห้ามแก้ไฟล์ฝั่ง Unity; เกมผู้เล่นคนเดียว; เพิ่มบทเรียน "ลองแล้วไม่เวิร์ก" (เฟรมเดียวดิบ, เทสต์ลบ clips)
+
+## 2026-12-08 — รอบ 4: เอกสาร/คอมเมนต์ให้ตรงโค้ด + tutorial scored
+- PROTOCOL/FOR_UNITY: ด่านระยะเท้าตอน Calibrate ตีกลับทั้งกว้าง/ชิด และ "ปล่อยผ่านเองหลังรอ 6 วิ" (ไม่ใช่ Calibrate ไม่ผ่าน); คลิป Mixkit ไม่ใช่ "ไม่มีคลิปผิด" แล้ว (52117 ratio ~1.56 → [11], 52116 ~1.28); โหมดสอน 11 ขั้น; ตัวอย่าง JSON rep ใช้ค่าจริง (penalty [9], what_wrong/how_to_fix จากการรัน It-1F ; ข้อ 11 ตัวอย่างจริงจาก mixkit_52117 = "เท้ากางกว้างเกินไหล่")
+- squat_criteria.py: คอมเมนต์ 10→11 (ไม่เปลี่ยนพฤติกรรม); `tutorial_steps().scored` ใช้ `_step_scored(n)` = ขั้นมีข้อใน PENALIZED_IDS (ตอนนี้ขั้น 1-4 false, 5-11 true; PENALIZED_IDS=None = เหมือนเดิม ยกเว้นขั้น 2); เทสต์ข้อ 23 เพิ่ม ไม่มีเทสต์เดิมอ้าง scored
+- summary.dropped_frames = null เมื่อแหล่งภาพไม่มีตัวนับ (PreviewSource ของ Unity) แทน 0 เดิมที่ชวนเข้าใจผิด; อัปเดต PROTOCOL.md
+- NOTES_FOR_UNITY.md: เพิ่ม U9 (Battle อ่านแค่ correct), U10, ขยาย U3 (BattleController.cs:246, SquatHandPointer.cs:126-134), U7 หมายเหตุ, แก้เลขบรรทัด U2
