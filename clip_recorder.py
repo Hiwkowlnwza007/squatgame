@@ -464,6 +464,7 @@ class ClipRecorder:
         self.out_dir = Path(out_dir).resolve()
         self.out_dir.mkdir(parents=True, exist_ok=True)
         self._q: queue.Queue = queue.Queue()
+        self.errors: dict = {}                          # rep_id -> ข้อความสั้นๆ ว่าคลิปล้มเพราะอะไร (App อ่านไปใส่ clip_ready.error)
         self._worker = threading.Thread(target=self._run, daemon=True)
         self._worker.start()
 
@@ -512,6 +513,9 @@ class ClipRecorder:
                             print(f"[clip] captions error rep {rep_id}: {exc}", file=sys.stderr, flush=True)
             except Exception as exc:                    # noqa: BLE001
                 print(f"[clip] error rep {rep_id}: {exc}", file=sys.stderr, flush=True)
+                self.errors[rep_id] = f"{type(exc).__name__}: {exc}"[:120]
+            if not n and rep_id not in self.errors:
+                self.errors[rep_id] = "ไม่มีเฟรมให้สร้างคลิป" if not entries else "เขียนไฟล์วิดีโอไม่สำเร็จ"
             try:
                 if on_done:
                     on_done(path if n else None, round(n / OUT_FPS, 2) if n else None)
@@ -519,6 +523,25 @@ class ClipRecorder:
                 print(f"[clip] on_done error rep {rep_id}: {exc}", file=sys.stderr, flush=True)
             finally:
                 self._q.task_done()                      # เรียกเสมอ ไม่งั้น wait() ค้างตอนปิดโปรแกรม
+
+    def abandon(self, reason: str = "ปิดโปรแกรมก่อนสร้างคลิปเสร็จ") -> int:
+        """ยกเลิกคลิปที่ยังไม่เริ่มสร้าง (ตอนปิดโปรแกรมเกินเวลารอ): เรียก on_done(None, None) ให้ทุกอัน เพื่อให้เกมได้ clip_ready status=failed
+        ไม่ใช่เงียบ; คืนจำนวนที่ยกเลิก (อันที่กำลังสร้างอยู่ไม่แตะ)"""
+        n = 0
+        while True:
+            try:
+                path, entries, annotations, rep_id, on_done, *_ = self._q.get_nowait()
+            except queue.Empty:
+                return n
+            n += 1
+            self.errors[rep_id] = reason
+            try:
+                if on_done:
+                    on_done(None, None)
+            except Exception as exc:                    # noqa: BLE001
+                print(f"[clip] on_done error rep {rep_id}: {exc}", file=sys.stderr, flush=True)
+            finally:
+                self._q.task_done()
 
     def pending(self) -> int:
         """จำนวนคลิปที่ยังค้างคิว/กำลังสร้าง"""

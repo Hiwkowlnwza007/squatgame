@@ -1,0 +1,12 @@
+# NOTES_FOR_UNITY.md — รายการที่ต้องแจ้งฝั่ง Unity (ฝั่ง Python ไม่แก้ไฟล์ Unity เอง)
+อ้างไฟล์:บรรทัด จากการเปิดอ่านจริง (ยืนยันแล้ว) รายละเอียด event/คำสั่ง: `PROTOCOL.md`, `FOR_UNITY.md`
+
+- **U1 commit ที่ปักใน README เก่า** — `README.md:31,37` ปัก `4f343f6` ให้อัปเดตเป็น commit ใหม่หลังเรา push
+- **U2 ตัวเปิด Python ต้องเพิ่ม `--external-menu` และ `--rotate`** — `Tools/run_live_camera.py:141-144` เรียก `squat_detector.main([...])` ด้วย `--start-now --no-turns ...` ต้องเพิ่ม `--external-menu` และ `--rotate` ให้ตรงกับปุ่ม Rotate (`SquatCameraOrientation.cs:9` ค่าเริ่ม 1 = หมุน 90°; `SquatCameraPreview.cs:119-123` หมุนพรีวิวตามค่านี้) หรือส่ง `{"cmd":"set_rotate","deg":90}` ทุกครั้งที่ผู้เล่นกดปุ่ม (Python จะ recalibrate เอง) — หมายเหตุ: พรีวิว 8766 เป็นภาพ "ก่อนหมุน"
+- **U3 เมื่อเปิด `--external-menu`** — เอาตัวกันโซนปุ่ม Quit ออก (`SquatHandPointer.cs:165-177`, ที่ส่ง `resume` หนี) และคืนช่วงแกน y เป็น 0–1 (`SquatHandPointer.cs:13-16` ตอนนี้ 0.07–0.57); ไม่ต้องส่ง `pause` เพื่อขอ pointer อีก (`SquatHandPointer.cs:100-107`; `LobbyMenu.cs:80-81`; `SquatPracticeUI.cs:57-58`; `BattleController.cs:259-263`) เพราะ Python ส่ง pointer ทุกสถานะแล้ว
+- **U4 ข้อความตอน PAUSED** — `SquatUdpReceiver.cs:226` เขียน "กางแขนเป็นตัว T เพื่อเล่นต่อ" แต่เมื่อใช้ `--external-menu` Python **ไม่เล่นต่อเอง**: Unity ต้องรับ `gesture` `start` แล้วส่ง `{"cmd":"resume"}` เอง และรับ `gesture` `pause` แล้วส่ง `{"cmd":"pause"}` เอง
+- **U5 `clip_ready` path เป็น null / `status:"failed"`** — `SquatClipReview.cs:110-125` (`MarkReady`) ใช้ `path` ตรง ๆ (เช็ค `File.Exists(path)`) และ `SquatClipReview.cs:194-196` โชว์ "Review clips unavailable" ควรรองรับ `status`/`error` และข้ามคลิปที่ล้มเหลว
+- **U6 หยุดอ่านซ็อกเก็ตระหว่างแอนิเมชัน** — `SquatUdpReceiver.cs:77-78` `return` เมื่อไม่ได้รอสควอช ทำให้ pointer (ส่งทุกเฟรม) กองในบัฟเฟอร์ ควรอ่านทิ้ง/ข้ามแทน
+- **U7 ตัวเปิดหา `squat_detector.py` ไม่เจอหลัง merge** — `Tools/run_live_camera.py:102` ค่าเริ่ม `detector_dir` = `Tools/MediaPipe` ต้องส่ง `.` (โฟลเดอร์รากที่มี `squat_detector.py`); และ `Start-LiveCamera.cmd:3` ใช้พาธ Python ของเครื่องเพื่อน (`%USERPROFILE%\Downloads\SquatDetection_Prototype\.venv\...`) ต้องเปลี่ยนเป็น `.venv\Scripts\python.exe` ของโปรเจกต์
+- **U8 `position_hint` (ไม่บังคับ)** — ถ้าอยากโชว์คำเตือนตำแหน่งยืนที่ขอบจอ ให้รับ event `position_hint` (`code`, `message`; `code:null` = ปกติ)
+- **งานที่ไม่ใช่โค้ด** — ส่งให้เพื่อน: รูปตำแหน่งตั้งกล้อง, มุมเฉียง 30–45°, ตัวอย่างภาพต้นทางจากกล้อง (ก่อนหมุน/พลิก) เพื่อให้ตั้ง `--rotate`/`--flip-source` ถูก

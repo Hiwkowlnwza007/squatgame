@@ -969,7 +969,7 @@ def check_09_depth(rep, base, mode):
     if val > TH["depth_hip_above_knee_m"]:
         return _res(9, False, conf, ["ย่อไม่ลึกพอ สะโพกยังสูงกว่าเข่า"], span, val)
     if val < -TH["depth_too_deep_m"]:
-        return _res(9, False, conf, ["ย่อลึกเกินไป สะโพกต่ำกว่าเข่ามาก"], span, val)
+        return _res(9, False, conf, ["ย่อลึกเกินไป สะโพกต่ำกว่าเข่าเกินเกณฑ์"], span, val)
     return _res(9, True, conf, value=val)
 
 
@@ -1206,7 +1206,7 @@ def detail_text(r: dict) -> str | None:
         return f"ลงเร็วไป (ใช้เวลาแค่ {v:.2f} วินาที) → ย่อลงให้ช้าลง{_LEVEL_ADV[k]}"
     if cid == 9 and "ลึกเกิน" in i:
         less = max(-v - TH["depth_too_deep_m"], 0.0) * 100
-        return f"ย่อลึกไปหน่อย → ลงแค่ต้นขาขนานพื้นก็พอ ไม่ต้องลึกกว่านี้ (ลึกเกินประมาณ {max(less, 1):.0f} ซม.)"
+        return f"ย่อลึกไปหน่อย → ลงแค่ต้นขาขนานพื้นก็พอ ไม่ต้องลึกกว่านี้ (สะโพกต่ำกว่าเข่าเกินเกณฑ์ประมาณ {max(less, 1):.0f} ซม.)"
     if cid == 9:
         more = max(v - TH["depth_hip_above_knee_m"], 0.0) * 100
         return f"ย่อยังไม่ลึกพอ → ย่อลงไปอีกประมาณ {max(more, 1):.0f} ซม."

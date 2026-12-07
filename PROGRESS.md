@@ -468,3 +468,12 @@ reviewer ตรวจซ้ำการแก้ของรอบ 6: ยืน�
 ## 2026-12-08 — ดึง branch game (Unity) เข้า mediapipe
 - merge `origin/game` (commit e3643ab ของเพื่อนฝั่ง Unity: โปรเจกต์ Unity + Tools/run_live_camera.py) ได้ 4671c28; ขัดแค่ .gitignore (รวมสองฝั่ง) กับ README.md (ใช้ของ game); ยังไม่ push
 - ตรวจแล้ว Unity ใช้เฉพาะ correct/annotations(what_wrong,how_to_fix)/clip_ready/all_checks ซึ่งยังเข้ากับโค้ดปัจจุบัน; ยังไม่ใช้ position_hint, captions.json, --clip-text none; README ของ game ปักเวอร์ชัน MediaPipe ที่ commit 4f343f6 (เก่ากว่าปัจจุบัน)
+
+## 2026-12-08 — งานตามรีวิว: pointer/set_rotate/clip_ready status/ข้อความ/เอกสาร
+- ข้อ 1: `pointer` เพิ่ม `state`; กล้องหลุดส่ง `pointer active=false reason=camera_lost` 1 ครั้ง (UDP เท่านั้น)
+- ข้อ 2: คำสั่ง `set_rotate` (`deg` 0/90/180/270 ตรวจด้วย `sc.as_int`; ค่าผิด → command_ignored+reason); เปลี่ยนแล้ว recalibrate (ตอน MENU แค่เปลี่ยนค่า), ล้าง ring; ลูปกล้องใช้ `app.rotate`/`app.flip_source`; `calibrated` เพิ่ม `rotate`/`flip_source`
+- ข้อ 3: `clip_ready` เพิ่ม `status` ok/failed + `error` (`ClipRecorder.errors`); ปิดโปรแกรมแล้วคลิปค้างเกินเวลารอ → `ClipRecorder.abandon()` ส่ง failed ให้คลิปที่ยังไม่เริ่มสร้าง (คลิปที่กำลังสร้างอยู่ตอนนั้นไม่ได้ส่ง failed — ยังไม่ได้ทำ)
+- ข้อ 4: PREP/ข้อ 11 ตรงกัน "ช่วงสะโพก ไม่เกินหัวไหล่"; ข้อ 9 ลึกเกิน: issue/detail ใช้คำว่า "สะโพกต่ำกว่าเข่าเกินเกณฑ์" (ข้อความเป็นร่าง ให้ผู้รู้ตรวจ); TUNING.md ยังเขียน "ช่วงไหล่" (ไม่ได้แก้ นอกรายการไฟล์)
+- ข้อ 5: ข้อความ reason ใช้ 1-{len(NAMES_TH)} = 1-11
+- ข้อ 6/7: อัปเดต PROTOCOL.md, FOR_UNITY.md (external-menu, pointer reason/state, set_rotate, clip_ready status, ตัวเลขคลิป ~2.7 วิ/คลิป วัดบนคลิป 15 fps ไม่ใช่กล้องจริง); สร้าง NOTES_FOR_UNITY.md (U1-U8) ยืนยันเลขบรรทัดแล้ว (แก้ Preview เป็น 119-123)
+- เทสต์: เพิ่มข้อ 21 ใน test_fixes; ทั้ง 6 ชุดผ่าน; ยังไม่ได้ทดสอบกับ Unity/กล้องสดจริง

@@ -143,8 +143,11 @@ class App:
     def __init__(self, args):
         self.args = args
         self.mode = args.mode
+        self.rotate = args.rotate                       # องศาหมุนภาพ (เปลี่ยนสดได้ด้วยคำสั่ง set_rotate)
+        self.flip_source = bool(args.flip_source)
         self.out = Emitter(args.udp, args.quiet)
         self.tt = ThaiText()
+        self.external_menu = bool(getattr(args, "external_menu", False))   # True = เมนูอยู่ที่เกม (Unity): ไม่ทำตามปุ่ม/ท่าของเมนูในตัว แค่ส่ง pointer/gesture ให้เกม
         self.pos_hint = ph.PositionHint()               # เตือนตำแหน่งยืน (ชิดขอบ/ไกล/เท้าไม่ชัด) ไม่หยุดเกม
         self.pos_code: str | None = None
         self.pos_msg = ""
@@ -248,6 +251,9 @@ class App:
         self.camera_outages += 1
         self.out.emit({"type": "camera_lost", "t": round(self.last_t, 3), "note": "หยุดเกม ไม่หักเลือด"})
         self._interrupt(self.last_t, "camera_lost")
+        if self.out.sock:                              # บอกเกมว่าเคอร์เซอร์หายเพราะกล้องหลุด (ส่ง 1 ครั้ง ไม่เข้า stdout)
+            self.out.emit({"type": "pointer", "active": False, "reason": "camera_lost", "state": self.state,
+                           "t": round(self.last_t, 3)}, stdout=False)
         if self.state == "PLAY":
             self.set_state("LOST", self.last_t)
 
@@ -325,12 +331,27 @@ class App:
         """start / pause / resume / next_turn / recalibrate / quit — ทำได้เฉพาะสถานะที่สมเหตุสมผล ไม่งั้นไม่ทำอะไร
         บวกคำสั่งโหมดสอน (ARG_COMMANDS) ที่ใช้ได้ทุกสถานะ"""
         st = self.state
+        n_checks = len(sc.NAMES_TH)
+        if cmd == "set_rotate":                          # {"cmd":"set_rotate","deg":0|90|180|270}
+            deg = sc.as_int((args or {}).get("deg"))
+            if deg not in (0, 90, 180, 270):
+                self.out.emit({"type": "command_ignored", "cmd": cmd, "state": st, "t": round(t, 3),
+                               "reason": "deg ต้องเป็นเลขจำนวนเต็ม 0, 90, 180 หรือ 270"})
+                return
+            if deg != self.rotate:
+                self.rotate = deg
+                with self.ring._lock:                    # ภาพเก่าขนาดคนละแบบ ห้ามปนในคลิป
+                    self.ring.buf.clear()
+                if st != "MENU":                         # baseline เดิมใช้ไม่ได้เมื่อภาพหมุน → Calibrate ใหม่ (ตอน MENU ยังไม่มี baseline)
+                    self.recalibrate(t)
+            self.out.emit({"type": "command_ok", "cmd": cmd, "t": round(t, 3), "rotate": self.rotate})
+            return
         if cmd in ARG_COMMANDS:
             if self.tutorial_command(cmd, args or {}, t):
                 self.out.emit({"type": "command_ok", "cmd": cmd, "t": round(t, 3)})
             else:
                 self.out.emit({"type": "command_ignored", "cmd": cmd, "state": st, "t": round(t, 3),
-                               "reason": "พารามิเตอร์ไม่ถูกต้อง (ต้องมี step 1-10 หรือ ids ที่เป็นเลข 1-10)"})
+                               "reason": f"พารามิเตอร์ไม่ถูกต้อง (ต้องมี step 1-{n_checks} หรือ ids ที่เป็นเลข 1-{n_checks})"})
             return
         if cmd == "start" and st == "MENU":
             self.start_game(t)
@@ -373,12 +394,17 @@ class App:
         self._update_position_hint(raw, t)
         ctrl = self.control.update(None if raw is None else raw.lm, None if raw is None else raw.vis, t, aspect)
         gesture = ctrl["gesture"]
-        if self.state in ("MENU", "PAUSED", "TURN_END") and (self.out.sock):
-            self.out.emit({"type": "pointer", **ctrl["pointer"], "t": round(t, 3)}, stdout=False)
+        if (self.state in ("MENU", "PAUSED", "TURN_END") or self.external_menu) and (self.out.sock):
+            ptr = {"type": "pointer", **ctrl["pointer"], "state": self.state, "t": round(t, 3)}
+            if self.external_menu and not ptr["active"]:
+                ptr["reason"] = "no_pose" if raw is None else "no_hand"      # ทำไมไม่มีเคอร์เซอร์: ไม่เห็นตัวคน / เห็นตัวแต่ไม่มีมือยก
+            self.out.emit(ptr, stdout=False)
         if gesture:
             self.out.emit({"type": "gesture", "name": gesture, "t": round(t, 3)})
 
         st = self.state
+        if self.external_menu and st in ("MENU", "PAUSED", "TURN_END"):
+            return ctrl                                     # เกมคุมเมนูเอง (สั่งผ่าน cmd-port) — ไม่กดปุ่ม/ไม่ออก/ไม่เริ่มจากท่ามือ
         if st == "MENU":
             clicked = self.menu.update(ctrl["pointer"], t)
             if clicked == "START" or gesture == "start":
@@ -395,7 +421,8 @@ class App:
             if base is not None:
                 self.base = base
                 self.out.emit({"type": "calibrated", "fwd_known": base.fwd_known, "mode": self.mode,
-                               "hip_height_m": round(base.hip_h, 3)})
+                               "hip_height_m": round(base.hip_h, 3), "rotate": self.rotate,
+                               "flip_source": self.flip_source})
                 self.begin_play(t)
         elif st == "PLAY":
             self._play(raw, valid, gesture, t, t_grab)
@@ -423,7 +450,7 @@ class App:
         return ctrl
 
     def _play(self, raw, valid, gesture, t, t_grab):
-        if gesture == "pause":
+        if gesture == "pause" and not self.external_menu:
             self._interrupt(t, "pause")
             self.set_state("PAUSED", t)
             return
@@ -475,9 +502,12 @@ class App:
             def done(p, dur, rid=rid, ann=ann):
                 # เขียน index.json "ก่อน" ส่ง event เสมอ: เกมที่เห็น clip_ready (หรือ pending_clips=0) แล้วอ่าน index ทันที ต้องเจอคลิปนี้
                 # (เดิมส่ง event ก่อน → ทดลอง 11/11 ครั้ง index ยังไม่มีคลิปที่เพิ่งประกาศ)
+                err = self.recorder.errors.pop(rid, None)
                 index_ok = self._write_index(rid, p, dur, ann)
                 # pending_clips = คลิปที่ยังสร้างไม่เสร็จ (ไม่นับอันนี้) → เป็น 0 แปลว่าครบแล้ว
                 self.out.emit({"type": "clip_ready", "rep_id": rid, "path": p, "duration_s": dur,
+                               "status": "ok" if p else "failed",
+                               "error": None if p else (err or "สร้างคลิปไม่สำเร็จ"),
                                "captions_path": (str(Path(p).with_suffix(".captions.json")) if p else None),
                                "text_burned_in": self.args.clip_text == "burn",
                                "pending_clips": max(self.recorder.pending() - 1, 0),
@@ -516,7 +546,7 @@ class App:
             self._draw_menu(disp, self.menu)
         elif st == "PREP":
             left = max(0, PREP_S - (t - self.state_t))
-            T(disp, f"ยืนท่าเตรียมสควอช เท้าห่างประมาณช่วงไหล่ และเห็นทั้งตัว ({left:.0f})", (16, 20), 28, (0, 255, 255))
+            T(disp, f"ยืนท่าเตรียมสควอช เท้าห่างประมาณช่วงสะโพก (ไม่เกินหัวไหล่) และเห็นทั้งตัว ({left:.0f})", (16, 20), 28, (0, 255, 255))
         elif st == "CALIBRATE":
             T(disp, f"กำลัง Calibrate: {self.calib.message}", (16, 20), 28, (0, 255, 255))
             cv2.rectangle(disp, (16, 64), (16 + int(300 * self.calib.progress), 78), (0, 255, 0), -1)
@@ -626,7 +656,7 @@ def pct(a, p):
 ROTATE_CODES = {90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
 COMMANDS = ("start", "pause", "resume", "next_turn", "recalibrate", "quit")
 # คำสั่งที่มีพารามิเตอร์ (ส่งเป็น JSON เท่านั้น เช่น {"cmd": "tutorial_step", "step": 2}) — ใช้ได้ทุกสถานะ
-ARG_COMMANDS = ("get_tutorial", "tutorial_step", "set_checks", "all_checks")
+ARG_COMMANDS = ("get_tutorial", "tutorial_step", "set_checks", "all_checks", "set_rotate")
 
 
 def open_cmd_socket(port: int):
@@ -698,6 +728,8 @@ def build_parser():
                     help="video = ภาพจริง+โครงกระดูก (เห็นหน้าผู้เล่น) / skeleton = โครงกระดูกบนพื้นเรียบ ไม่เก็บภาพกล้องเลย")
     ap.add_argument("--clip-text", default="burn", choices=["burn", "none"],
                     help="burn = ฝังข้อความในวิดีโอรีเพลย์ (ค่าเดิม) / none = ไม่ฝัง ให้ Unity วาดเองจากไฟล์ <คลิป>.captions.json")
+    ap.add_argument("--external-menu", action="store_true",
+                    help="เมนูอยู่ที่เกม (Unity): ไม่ทำตามปุ่ม Resume/Quit/Start และท่ามือ (pause/start) ของเมนูในตัว; ส่ง pointer ทุกสถานะ (พร้อม reason เมื่อไม่มีเคอร์เซอร์) และ gesture ให้เกมตัดสินเอง")
     ap.add_argument("--rotate", type=int, default=0, choices=[0, 90, 180, 270],
                     help="หมุนภาพจากกล้องตามเข็มนาฬิกา (กล้องตั้งแนวนอนแล้วคนดูนอน → ใช้ 90 หรือ 270) มีผลกับทั้งการตรวจ หน้าต่าง และคลิป")
     ap.add_argument("--cmd-port", type=int, default=0,
@@ -741,7 +773,8 @@ def main(argv=None, source=None):
             raise RuntimeError("หาค่าฐานจากคลิปไม่ได้ (เห็นตัวครบไม่พอ)")
         app.base = base
         app.out.emit({"type": "calibrated", "fwd_known": base.fwd_known, "mode": args.mode,
-                      "hip_height_m": round(base.hip_h, 3), "auto_baseline": True})
+                      "hip_height_m": round(base.hip_h, 3), "auto_baseline": True,
+                      "rotate": app.rotate, "flip_source": app.flip_source})
         app.begin_play(0.0)
     elif args.start_now:
         app.start_game(0.0)
@@ -791,10 +824,10 @@ def main(argv=None, source=None):
                     app.fps = 0.9 * app.fps + 0.1 * float(np.clip(1.0 / (t - prev_t), 5, 60))
                 prev_t = t
                 app.last_t = t
-                if args.flip_source:
+                if app.flip_source:
                     frame = cv2.flip(frame, 1)               # ยกเลิกการกลับด้านที่กล้อง/ไดรเวอร์ทำมา (ก่อนตรวจท่า/แสดงผล/ตัดคลิป)
-                if args.rotate:                              # หมุนภาพให้คนตั้งตรง (ก่อนตรวจท่า/แสดงผล/ตัดคลิป เช่นกัน)
-                    frame = cv2.rotate(frame, ROTATE_CODES[args.rotate])
+                if app.rotate:                               # หมุนภาพให้คนตั้งตรง (ก่อนตรวจท่า/แสดงผล/ตัดคลิป เช่นกัน)
+                    frame = cv2.rotate(frame, ROTATE_CODES[app.rotate])
                 try:
                     app._frame_for_ring = frame
                     rgb = to_model_rgb(frame)              # ฟังก์ชันเดียวกับเครื่องมือจูน (ความละเอียดเท่ากัน)
@@ -838,7 +871,8 @@ def main(argv=None, source=None):
         src.close()
         cv2.destroyAllWindows()
         if app.recorder:
-            app.recorder.wait(min(600.0, 12.0 * max(1, app.recorder.pending())))   # รอคลิปที่ค้างให้ครบ (วัดได้ 3-8 วิ/คลิป) แต่ไม่ค้างเกิน 10 นาที
+            if not app.recorder.wait(min(600.0, 12.0 * max(1, app.recorder.pending()))):   # รอคลิปที่ค้างให้ครบ (วัดได้ 3-8 วิ/คลิป) แต่ไม่ค้างเกิน 10 นาที
+                app.recorder.abandon()                 # เกินเวลา: คลิปที่เหลือส่ง clip_ready status=failed แทนเงียบ
             with app.index_lock:                      # เขียน index.json ซ้ำตอนปิด (ถ้าเขียนครั้งก่อนล้มเพราะไฟล์ถูกเปิดค้าง)
                 app._write_index_file()
     pm = app.proc_ms

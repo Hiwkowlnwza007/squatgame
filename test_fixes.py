@@ -810,6 +810,114 @@ def main():
                 "ไม่ต้องย่อลึกกว่า" in sc.tip_for(r_deep) and "ไม่ต้องลึกกว่านี้" in (sc.detail_text(r_deep) or "")
                 and "ย่อให้ลึกขึ้น" not in sc.tip_for(r_deep))
 
+    # 20) --external-menu: เมนูในตัวต้องไม่ออก/เล่นต่อ/เริ่มเอง (Unity คุมเมนู); ไม่ใส่ = ทำงานเหมือนเดิม
+    class _FakeControl:
+        def __init__(self, pointer, gesture):
+            self.ret = {"pointer": pointer, "gesture": gesture}
+
+        def update(self, *a, **k):
+            return self.ret
+    quit_btn = next(b for b in sd.bc.Menu([sd.bc.Button("QUIT", "ออก", 0.30, 0.60, 0.40, 0.14)]).buttons)
+    ptr_on = {"active": True, "x": 0.5, "y": 0.65, "hand": "R"}
+    ptr_off = {"active": False, "x": 0.0, "y": 0.0, "hand": None}
+    with tempfile.TemporaryDirectory() as tmp:
+        for ext in (False, True):
+            app = make_app(tmp, ("--external-menu",) if ext else ())
+            app.state = "PAUSED"
+            app.pause_menu = sd.bc.Menu([sd.bc.Button("QUIT", "ออก", 0.30, 0.60, 0.40, 0.14)])
+            app.control = _FakeControl(ptr_on, None)
+            for k in range(40):                              # ชี้ปุ่ม QUIT ค้าง ~2 วินาที (เกิน DWELL)
+                app.step(np.zeros((480, 640, 3), np.uint8), None, 1.0 + k * 0.05, 1.0 + k * 0.05)
+            ok &= check(f"ชี้ปุ่ม Quit ในตัวค้าง (external_menu={ext}) → {'ไม่ออก' if ext else 'ออก (พฤติกรรมเดิม)'}",
+                        app.quit is (not ext))
+            app.quit, app.state = False, "PAUSED"
+            app.control = _FakeControl(ptr_off, "start")
+            app.step(np.zeros((480, 640, 3), np.uint8), None, 5.0, 5.0)
+            ok &= check(f"ท่ามือ 'start' ตอนพัก (external_menu={ext}) → {'ยังพักอยู่' if ext else 'เล่นต่อ'}",
+                        (app.state == "PAUSED") == ext, app.state)
+            app.state = "PLAY"
+            app._frame_for_ring = np.zeros((480, 640, 3), np.uint8)
+            app.control = _FakeControl(ptr_off, "pause")
+            app.step(np.zeros((480, 640, 3), np.uint8), None, 6.0, 6.0)
+            ok &= check(f"ท่ามือ 'pause' ตอนเล่น (external_menu={ext}) → {'ไม่หยุดเอง' if ext else 'หยุดเอง'}",
+                        (app.state == "PLAY") == ext, app.state)
+
+    # 21) pointer มี state + camera_lost ส่ง pointer active=false 1 ครั้ง; set_rotate; clip_ready status/error
+    class _FakeSock:
+        def __init__(self):
+            self.sent = []
+
+        def sendto(self, data, addr):
+            self.sent.append(json.loads(data.decode("utf-8")))
+    with tempfile.TemporaryDirectory() as tmp:
+        app = make_app(tmp, ("--external-menu",))
+        app.out.sock, app.out.addr = _FakeSock(), ("127.0.0.1", 1)
+        app.state = "MENU"
+        app.control = _FakeControl(ptr_off, None)
+        app.step(np.zeros((480, 640, 3), np.uint8), None, 1.0, 1.0)
+        ptrs = [e for e in app.out.sock.sent if e["type"] == "pointer"]
+        ok &= check("pointer มีฟิลด์ state", bool(ptrs) and ptrs[-1].get("state") == "MENU", ptrs[-1:] )
+        app.out.sock.sent.clear()
+        app.on_camera_lost()
+        app.on_camera_lost()                                 # เรียกซ้ำต้องไม่ส่งซ้ำ
+        ptrs = [e for e in app.out.sock.sent if e["type"] == "pointer"]
+        ok &= check("กล้องหลุด → pointer active=false reason=camera_lost state ส่ง 1 ครั้ง",
+                    len(ptrs) == 1 and ptrs[0]["active"] is False and ptrs[0]["reason"] == "camera_lost"
+                    and ptrs[0]["state"] == "MENU", ptrs)
+
+        # set_rotate
+        app = make_app(tmp)
+        app.state = "PLAY"
+        n0 = len(app.out.log)
+        app.command("set_rotate", 3.0, {"deg": 90})
+        ok &= check("set_rotate 90 → rotate=90 และ recalibrate (กลับ PREP)", app.rotate == 90 and app.state == "PREP", (app.rotate, app.state))
+        evs = [e["type"] for e in list(app.out.log)[n0:]]
+        ok &= check("set_rotate ตอบ command_ok", "command_ok" in evs, evs)
+        for bad in (45, "90", True, 90.5, None, float("inf")):
+            app.state = "PLAY"
+            n0 = len(app.out.log)
+            app.command("set_rotate", 4.0, {"deg": bad})
+            e = list(app.out.log)[n0:]
+            ok &= check(f"set_rotate deg={bad!r} → command_ignored มี reason ไม่เปลี่ยนค่า",
+                        app.rotate == 90 and app.state == "PLAY" and e and e[-1]["type"] == "command_ignored" and e[-1].get("reason"), e)
+        app.command("set_rotate", 5.0, {})
+        ok &= check("set_rotate ไม่มี deg → command_ignored", list(app.out.log)[-1]["type"] == "command_ignored")
+        rs, ss = socket.socket(socket.AF_INET, socket.SOCK_DGRAM), socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        rs.bind(("127.0.0.1", 0))
+        rs.setblocking(False)
+        ss.sendto(b'{"cmd":"set_rotate","deg":180}', rs.getsockname())
+        import time as _t
+        _t.sleep(0.1)
+        ok &= check("read_commands รับ set_rotate เป็นคำสั่งมีพารามิเตอร์", sd.read_commands(rs) == [("set_rotate", {"deg": 180})])
+        rs.close(); ss.close()
+        app.state = "MENU"
+        app.command("set_rotate", 6.0, {"deg": 270})
+        ok &= check("set_rotate ตอน MENU เปลี่ยนค่าแต่ไม่เริ่มเกิน (ยัง MENU)", app.rotate == 270 and app.state == "MENU", app.state)
+        # calibrated มี rotate/flip_source
+        app2 = make_app(tmp, ("--rotate", "90", "--flip-source"))
+        app2.state = "CALIBRATE"
+        for k in range(80):
+            app2.step(np.zeros((480, 640, 3), np.uint8), standing_raw(k / 30), k / 30, k / 30)
+            if app2.state == "PLAY":
+                break
+        cal = [e for e in app2.out.log if e["type"] == "calibrated"]
+        ok &= check("calibrated มี rotate=90 flip_source=True", bool(cal) and cal[0].get("rotate") == 90 and cal[0].get("flip_source") is True, cal)
+
+        # clip_ready failed
+        import clip_recorder as _cr
+        ring = _cr.FrameRing(store_images=False)
+        rec = _cr.ClipRecorder(ring, str(Path(tmp) / "c"))
+        got = []
+        rec.save_async(1, [{"check_id": 1, "start_s": 0.0, "end_s": 1.0}], 30.0, on_done=lambda p, d: got.append((p, d, rec.errors.get(1))))
+        rec.wait(5)
+        ok &= check("ring ว่าง → on_done path=None + มีข้อความ error", got and got[0][0] is None and got[0][2], got)
+        # abandon
+        rec._q.put(("y.mp4", [], [], 8, lambda p, d: got.append(("abandoned", rec.errors.get(8))), (2, 2), True))
+        # (ถ้าเธรดหยิบไปก่อน abandon ก็ยังได้ on_done(None, None) เหมือนกัน เพราะรายการนี้ไม่มีเฟรม)
+        rec.abandon()
+        rec.wait(5)
+        ok &= check("abandon/ล้มเหลว → on_done ถูกเรียกครบ ไม่เงียบ", any(g[0] == "abandoned" for g in got), got)
+
     print("\nผลรวม:", "ผ่านทั้งหมด" if ok else "มีข้อไม่ผ่าน")
     sys.exit(0 if ok else 1)
 
