@@ -918,6 +918,73 @@ def main():
         rec.wait(5)
         ok &= check("abandon/ล้มเหลว → on_done ถูกเรียกครบ ไม่เงียบ", any(g[0] == "abandoned" for g in got), got)
 
+    # 22) รอบ 2: orient_frame/auto-baseline ส่งต่อ rotate+flip, Calibrator ใช้เกณฑ์ข้อ 11, set_rotate ตอนพัก,
+    #     คำเตือน external-menu, captions_path ใน index.json
+    import clip_test as ct
+    fr = np.arange(2 * 3 * 3, dtype=np.uint8).reshape(2, 3, 3)
+    ok &= check("orient_frame: flip ก่อน rotate",
+                np.array_equal(ct.orient_frame(fr, 90, True), sd.cv2.rotate(sd.cv2.flip(fr, 1), sd.cv2.ROTATE_90_CLOCKWISE))
+                and not np.array_equal(ct.orient_frame(fr, 90, True), sd.cv2.flip(sd.cv2.rotate(fr, sd.cv2.ROTATE_90_CLOCKWISE), 1))
+                and np.array_equal(ct.orient_frame(fr), fr))
+    seen = {}
+    real_extract = ct.extract_raws
+    ct.extract_raws = lambda path, rotate=0, flip=False: (seen.update(rotate=rotate, flip=flip) or ([], 30.0))
+    try:
+        sd.main(["--source", "try_clip/It-1F.mp4", "--auto-baseline", "--headless", "--quiet", "--rotate", "90", "--flip-source"])
+    except RuntimeError:
+        pass
+    finally:
+        ct.extract_raws = real_extract
+    ok &= check("--auto-baseline ส่ง rotate/flip ให้ extract_raws", seen == {"rotate": 90, "flip": True}, seen)
+
+    def wide_raw(t, half_ank):
+        r = standing_raw(t)
+        r.W[sc.L_ANK][0], r.W[sc.R_ANK][0] = half_ank, -half_ank
+        return r
+    for half, expect_ok, label in ((0.28, False, "ratio 1.4 ถูกปฏิเสธ"), (0.17, True, "ratio 0.85 ผ่าน"), (0.08, False, "ratio 0.4 ต่ำไป")):
+        c = sc.Calibrator("oblique")
+        res = None
+        for i in range(90):
+            res = c.add(wide_raw(i / 30, half))
+            if res is not None:
+                break
+        ok &= check(f"Calibrate: {label}", (res is not None) == expect_ok, c.message)
+        if not expect_ok:
+            ok &= check(f"  ข้อความตอน Calibrate ({label}) พูดถึงช่วงสะโพก/ไหล่", "สะโพก" in c.message, c.message)
+
+    # set_rotate ตอน PAUSED: ห้ามออกจากพัก, resume แล้วต้อง Calibrate ใหม่
+    with tempfile.TemporaryDirectory() as tmp:
+        app = make_app(tmp, ("--external-menu",))
+        app.state, app.base = "PAUSED", object()
+        app.command("set_rotate", 2.0, {"deg": 90})
+        ok &= check("set_rotate ตอน PAUSED: ยัง PAUSED, base ถูกล้าง", app.state == "PAUSED" and app.base is None and app.rotate == 90, app.state)
+        app.command("resume", 3.0)
+        ok &= check("resume หลังหมุนตอนพัก → PREP (Calibrate ใหม่) ไม่ใช่ PLAY", app.state == "PREP", app.state)
+        app.state = "PAUSED"
+        app.command("resume", 4.0)
+        ok &= check("พักครั้งถัดไปไม่ติดธง → resume เข้า PLAY", app.state == "PLAY", app.state)
+
+    # คำเตือน external-menu + state เริ่มต้น
+    for argv, n_warn in (([], 2), (["--no-turns", "--start-now"], 0), (["--no-turns", "--cmd-port", "5999"], 0), (["--start-now"], 1)):
+        a = sd.build_parser().parse_args(["--external-menu", *argv])
+        buf, old = io.StringIO(), sys.stderr
+        sys.stderr = buf
+        try:
+            w = sd.warn_external_menu(a)
+        finally:
+            sys.stderr = old
+        ok &= check(f"warn_external_menu {argv} → {n_warn} คำเตือน (stderr)", len(w) == n_warn and buf.getvalue().count("คำเตือน") == n_warn, w)
+
+    # captions_path ใน index.json มาจากผลจริงของ recorder
+    with tempfile.TemporaryDirectory() as tmp:
+        app = make_app(tmp)
+        app._write_index(1, str(Path(tmp) / "rep001.mp4"), 2.0, [], str(Path(tmp) / "rep001.captions.json"), False)
+        app._write_index(2, str(Path(tmp) / "rep002.mp4"), 2.0, [], None, True)
+        idx = json.loads((Path(tmp) / "index.json").read_text(encoding="utf-8"))
+        ok &= check("index.json มี captions_path/text_burned_in (null เมื่อเขียน captions ไม่ได้)",
+                    idx[0]["captions_path"].endswith("rep001.captions.json") and idx[0]["text_burned_in"] is False
+                    and idx[1]["captions_path"] is None and idx[1]["text_burned_in"] is True, idx)
+
     print("\nผลรวม:", "ผ่านทั้งหมด" if ok else "มีข้อไม่ผ่าน")
     sys.exit(0 if ok else 1)
 

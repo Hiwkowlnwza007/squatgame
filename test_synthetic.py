@@ -60,11 +60,16 @@ def main():
         "สะโพกขวาตก 0.10 m": (lambda P, w: P[sc.R_HIP].__setitem__(1, P[sc.R_HIP][1] - 0.10 * w), [4]),
     }
     ok_all = True
+    # คลิป mixkit เท้ากางกว้าง (ratio ~1.56 > 1.25) ข้อ 11 จึงติดจริงตั้งแต่ก่อนบิด: ยกเว้นข้อ 11 เฉพาะเมื่อวัดจากรอบดีแล้วเกินเกณฑ์จริง
+    # (ถ้าไม่เกิน ข้อ 11 ที่ติดในเคสบิดอื่นจะนับเป็น "เกิน" ตามปกติ ไม่ซ่อนผลเท็จ)
+    r11 = next(x for x in sc.evaluate_rep(rep, base, "oblique") if x["id"] == 11)
+    stance_excused = r11["ok"] is False
+    print(f"ข้อ 11 ของรอบดี: ratio={r11['value']} ok={r11['ok']} → ยกเว้นข้อ 11 ในเคสบิด: {stance_excused}")
     for name, (fn, expect) in cases.items():
         r = rep if fn is None else mutate(rep, fn)
         res = sc.evaluate_rep(r, base, "oblique")
         failed = sorted(x["id"] for x in res if x["ok"] is False and x["confidence"] != "low")
-        extra = [i for i in failed if i not in expect and i not in (8, 11)]     # ข้อ 8 ติดอยู่แล้วจากจังหวะของคลิป
+        extra = [i for i in failed if i not in expect and i != 8 and not (i == 11 and stance_excused)]     # ข้อ 8 ติดอยู่แล้วจากจังหวะของคลิป
         miss = [i for i in expect if i not in failed]
         status = "PASS" if not extra and not miss else "FAIL"
         ok_all &= status == "PASS"

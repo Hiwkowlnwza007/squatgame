@@ -21,8 +21,21 @@ from sources import to_model_rgb
 MODEL_PATH = Path(__file__).with_name("pose_landmarker_lite.task")
 
 
-def extract_raws(video_path: str):
-    """อ่านคลิป → (RawFrame หรือ None ต่อเฟรม, fps)  timestamp = frame_idx / fps (เพิ่มขึ้นเสมอ)"""
+_ROTATE_CODES = {90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
+
+
+def orient_frame(frame, rotate: int = 0, flip: bool = False):
+    """พลิกซ้าย-ขวาก่อน แล้วหมุน — ลำดับเดียวกับลูปหลักใน squat_detector (flip ก่อน rotate)"""
+    if flip:
+        frame = cv2.flip(frame, 1)
+    if rotate:
+        frame = cv2.rotate(frame, _ROTATE_CODES[rotate])
+    return frame
+
+
+def extract_raws(video_path: str, rotate: int = 0, flip: bool = False):
+    """อ่านคลิป → (RawFrame หรือ None ต่อเฟรม, fps)  timestamp = frame_idx / fps (เพิ่มขึ้นเสมอ)
+    rotate/flip: ปรับภาพก่อนตรวจเหมือนตอนเล่นสด (--rotate/--flip-source) ไม่งั้น --auto-baseline กับคลิปที่หมุนอยู่จะนับ 0 รอบ"""
     options = mp.tasks.vision.PoseLandmarkerOptions(
         base_options=mp.tasks.BaseOptions(model_asset_path=str(MODEL_PATH)),
         running_mode=mp.tasks.vision.RunningMode.VIDEO, num_poses=1)
@@ -34,7 +47,7 @@ def extract_raws(video_path: str):
             ok, frame = cap.read()
             if not ok:
                 break
-            rgb = to_model_rgb(frame)                 # ความละเอียดเดียวกับเกมจริง (squat_detector)
+            rgb = to_model_rgb(orient_frame(frame, rotate, flip))                 # ความละเอียดเดียวกับเกมจริง (squat_detector)
             res = det.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb),
                                        int(i * 1000 / fps))
             t = i / fps

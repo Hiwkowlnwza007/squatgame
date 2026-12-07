@@ -27,8 +27,8 @@ Branch: `mediapipe` · ตัวตรวจท่า "ส่ง event ให้
 | `position_hint` | คำแนะนำตำแหน่งยืน (ชิดขอบ/ไกล/เท้าไม่ชัด) · `code`, `message` | โชว์ `message` ที่ขอบจอจนได้ `code: null` · **ไม่หยุดเกม ไม่หักเลือด** |
 | `rep_rejected` | ย่อแล้วแต่รอบนี้ไม่นับ · `reason`, `message` | โชว์ `message` ไม่หักเลือด |
 | `rep` | จบ 1 ครั้ง · `correct` true/false · `quality` PERFECT/GOOD/BAD · `damage` 1.0/0.5/0 · `annotations` (ผิดอะไร) | ตัดสินการโจมตี/ป้องกัน |
-| `clip_ready` | คลิปรอบที่ผิดเขียนเสร็จ (ช้ากว่า `rep` ได้หลายวินาทีถึงหลายสิบวินาที ขึ้นกับจำนวนคลิปที่ค้างคิว (คลิปละ ~2.7 วิ ทำทีละอัน)) · `path` (null ถ้า `status="failed"`), **`status`** `ok`/`failed`, **`error`** (ข้อความสั้น ๆ เมื่อ failed) | เก็บไว้โชว์ตอนจบ; ถ้า failed ข้ามคลิปนั้น (ปิดโปรแกรมเกินเวลารอก็ได้ failed ให้คลิปที่เหลือ) |
-| `clip_ready` (ฟิลด์เพิ่ม) | `captions_path` (JSON ข้อความ+ช่วงเวลาในวิดีโอ, ขนาด/ทิศภาพ) และ `text_burned_in` · รัน `--clip-text none` ถ้าจะวาดข้อความเองใน Unity · ภาพคลิปเป็นแนวตั้ง (portrait) ถ้าเห็นนอน ให้เช็คการหมุน/aspect ของ RawImage/VideoPlayer ฝั่ง Unity (ไฟล์ไม่มี rotation metadata) |
+| `clip_ready` | คลิปรอบที่ผิดเขียนเสร็จ (ช้ากว่า `rep` ได้หลายวินาทีถึงหลายสิบวินาที ขึ้นกับจำนวนคลิปที่ค้างคิว (คลิปละ ~2.7 วิ ทำทีละอัน)) · `path` (null ถ้า `status="failed"`), **`status`** `ok`/`failed`, **`error`** (ข้อความสั้น ๆ เมื่อ failed) | เก็บไว้โชว์ตอนจบ; ถ้า failed ข้ามคลิปนั้น (ปิดโปรแกรมเกินเวลารอ: คลิปที่ **ค้างในคิว** ได้ `failed`; คลิปที่ **กำลังเขียนอยู่** ตอนนั้นจะไม่มี event และเหลือไฟล์ `.part`) |
+| `clip_ready` (ฟิลด์เพิ่ม) | `captions_path` (JSON ข้อความ+ช่วงเวลาในวิดีโอ, ขนาด/ทิศภาพ; null ถ้าเขียนไม่ได้; มีใน `index.json` ด้วย) และ `text_burned_in` · รัน `--clip-text none` ถ้าจะวาดข้อความเองใน Unity · ภาพคลิปเป็นแนวตั้ง (portrait) ถ้าเห็นนอน ให้เช็คการหมุน/aspect ของ RawImage/VideoPlayer ฝั่ง Unity (ไฟล์ไม่มี rotation metadata) |
 | `turn_end` | จบเทิร์น · `coach_card` = ข้อที่ผิดบ่อยสุด | โชว์ Coach card |
 | `tracking_lost` / `camera_lost` | มองไม่เห็นคน / กล้องหลุด | **หยุดเกม เตือน ไม่หักเลือด** (`camera_ok` = กลับมา) |
 | `state` | MENU / PREP / CALIBRATE / PLAY / PAUSED / LOST / TURN_END | แสดงข้อความตามสถานะ |
@@ -70,7 +70,7 @@ py -3.12 -m venv .venv
 ## ตัวเลือก/event ที่เพิ่มมาล่าสุด — แยกว่าอะไรจำเป็น อะไรเป็นทางเลือก
 **จำเป็นกับ Unity ตอนนี้ (ถ้าใช้เมนูของ Unity)**
 - รัน Python ด้วย `--external-menu --start-now --no-turns --cmd-port 5006` — เมนูอยู่ที่เกม Python ไม่เล่นต่อ/พัก/เริ่มเองจากท่ามือ: ต้องรับ `gesture` `start` แล้วส่ง `{"cmd":"resume"}` เอง และรับ `gesture` `pause` แล้วส่ง `{"cmd":"pause"}` เอง
-- `pointer` ฟิลด์ `reason` (`no_pose`/`no_hand`/`camera_lost`) และ `state`; พิกัด x,y อยู่ในภาพ "หลังหมุนแบบกระจก" (พรีวิว 8766 ของเพื่อนเป็นภาพ "ก่อนหมุน" ต่างกัน)
+- `pointer` ฟิลด์ `reason` (`no_pose`/`no_hand` เฉพาะ external-menu; `camera_lost` ส่งเมื่อกล้องหลุดทุกครั้งที่มี `--udp`) และ `state`; พิกัด x,y อยู่ในภาพ "หลังหมุนแบบกระจก" (พรีวิว 8766 ของเพื่อนเป็นภาพ "ก่อนหมุน" ต่างกัน)
 - `clip_ready` ต้องรับ `path = null` / `status = "failed"` (+ `error`)
 - `--rotate` ตอนเปิด ต้องตรงกับปุ่ม Rotate ฝั่งเกม (หรือส่ง `{"cmd":"set_rotate","deg":90}` ตอนผู้เล่นกดปุ่ม — Python จะ recalibrate เอง)
 
@@ -78,3 +78,8 @@ py -3.12 -m venv .venv
 - `calibrated.rotate` / `calibrated.flip_source` (ไว้เช็คว่าตั้งตรงกัน), `--flip-source`
 - `position_hint` (`code`, `message`) โชว์คำเตือนตำแหน่งยืนที่ขอบจอ — ไม่หยุดเกม
 - `captions_path` / `text_burned_in` (`--clip-text none` ถ้าจะวาดข้อความเอง)
+
+## เกณฑ์ที่นับโทษตอนนี้ (เทรนเนอร์ 2026-12-08)
+นับโทษเฉพาะข้อ 5 (เข่า), 9 (ความลึก) และ 11 (ระยะเท้า) ข้ออื่นอยู่ใน `checks` เป็นข้อมูลประกอบ ไม่หักดาเมจ
+- ข้อ 9 ผิดได้ 2 ทาง: ย่อไม่ลึกพอ และ **ย่อลึกเกินไป** (สะโพกต่ำกว่าเข่าเกิน 9 ซม. — `depth_too_deep_m` ค่าตั้งต้นจากตัวอย่างเดียว ยังไม่ผ่านผู้รู้ อาจเตือนท่าถูกเกิน)
+- ข้อ 11: เท้ากางประมาณช่วงสะโพก ไม่เกินช่วงไหล่ (อัตราส่วน 0.5–1.25); ตอน Calibrate ใช้ช่วงเดียวกัน

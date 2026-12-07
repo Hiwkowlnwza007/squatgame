@@ -25,8 +25,7 @@ CALIB_FRAMES = 20        # (ใช้เฉพาะ calibrate_offline กับ
 CALIB_S = 0.7            # กล้องสด: ต้องยืนนิ่งต่อเนื่องกี่วินาที (≈20 เฟรมที่ 30 fps)
 CALIB_MIN_FRAMES = 8     # และต้องมีอย่างน้อยกี่เฟรม (กัน fps ต่ำมากจนเหลือไม่กี่เฟรม)
 CALIB_STILL_M = 0.03     # ช่วงขยับสะโพกสูงสุดระหว่างเก็บค่าฐาน (เมตร)
-STANCE_RATIO_MIN = 0.6   # ระยะข้อเท้า / ระยะไหล่ ต่ำสุดที่ยอมรับ (ท่าเตรียมสควอช)
-STANCE_RATIO_MAX = 1.6   # สูงสุด ถ้าเกินถือว่ากางขากว้างเกินไป
+# (เกณฑ์ระยะเท้าตอน Calibrate ใช้ TH["stance_ratio_min"/"stance_ratio_max"] ตัวเดียวกับข้อ 11 — ไม่มีสองค่า)
 CALIB_KNEE_MIN_DEG = 130.0  # มุมเข่า "มัธยฐาน" ต่ำสุดตอน Calibrate กันเก็บค่าฐานจากท่าย่อครึ่ง (ย่อครึ่ง ~100-110°)
                             # เดิม 150° ทีละเฟรม → ทดลองกับคลิปท่าถูก 47% ของเฟรมที่ "ยืน" มีมุมเข่า <150° (โมเดล lite คลาดมุมเข่า) จึงค้าง
                             # ตอนนี้ใช้มัธยฐานทั้งหน้าต่าง + ค่า 130° — ค่าประมาณ ต้องวัดกับคนจริงที่ 2-3 ม.
@@ -466,13 +465,13 @@ class Calibrator:
         sh = np.linalg.norm(raw.W[R_SH] - raw.W[L_SH])
         ank = np.linalg.norm(raw.W[R_ANK] - raw.W[L_ANK])
         ratio = ank / max(sh, 1e-6)
-        if ratio > STANCE_RATIO_MAX:
+        if ratio > TH["stance_ratio_max"]:
             self.samples.clear()
-            self.message = "กางขากว้างเกินไป ยืนในท่าเตรียมสควอช (ความกว้างประมาณช่วงไหล่)"
+            self.message = "กางเท้ากว้างเกินไป ยืนกางเท้าประมาณช่วงสะโพก ไม่เกินช่วงไหล่"
             return None
-        if ratio < STANCE_RATIO_MIN:
+        if ratio < TH["stance_ratio_min"]:
             self.samples.clear()
-            self.message = "เท้าชิดเกินไป ยืนกางเท้าประมาณช่วงไหล่"
+            self.message = "เท้าชิดเกินไป ยืนกางเท้าประมาณช่วงสะโพก ไม่เกินช่วงไหล่"
             return None
         if self._t0 is None:
             self._t0 = raw.t

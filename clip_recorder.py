@@ -464,6 +464,7 @@ class ClipRecorder:
         self.out_dir = Path(out_dir).resolve()
         self.out_dir.mkdir(parents=True, exist_ok=True)
         self._q: queue.Queue = queue.Queue()
+        self.captions: dict = {}                        # rep_id -> พาธ .captions.json ที่เขียนสำเร็จจริง (เขียนไม่ได้ = ไม่มีคีย์)
         self.errors: dict = {}                          # rep_id -> ข้อความสั้นๆ ว่าคลิปล้มเพราะอะไร (App อ่านไปใส่ clip_ready.error)
         self._worker = threading.Thread(target=self._run, daemon=True)
         self._worker.start()
@@ -507,8 +508,9 @@ class ClipRecorder:
                         try:
                             cap = build_captions(entries, annotations, rep_id, (w, h))
                             cap["text_burned_in"] = bool(burn_text)
-                            Path(path).with_suffix(".captions.json").write_text(
-                                json.dumps(cap, ensure_ascii=False, indent=1), encoding="utf-8")
+                            cap_path = Path(path).with_suffix(".captions.json")
+                            cap_path.write_text(json.dumps(cap, ensure_ascii=False, indent=1), encoding="utf-8")
+                            self.captions[rep_id] = str(cap_path)
                         except Exception as exc:        # noqa: BLE001
                             print(f"[clip] captions error rep {rep_id}: {exc}", file=sys.stderr, flush=True)
             except Exception as exc:                    # noqa: BLE001

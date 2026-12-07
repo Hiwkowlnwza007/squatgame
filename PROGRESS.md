@@ -477,3 +477,11 @@ reviewer ตรวจซ้ำการแก้ของรอบ 6: ยืน�
 - ข้อ 5: ข้อความ reason ใช้ 1-{len(NAMES_TH)} = 1-11
 - ข้อ 6/7: อัปเดต PROTOCOL.md, FOR_UNITY.md (external-menu, pointer reason/state, set_rotate, clip_ready status, ตัวเลขคลิป ~2.7 วิ/คลิป วัดบนคลิป 15 fps ไม่ใช่กล้องจริง); สร้าง NOTES_FOR_UNITY.md (U1-U8) ยืนยันเลขบรรทัดแล้ว (แก้ Preview เป็น 119-123)
 - เทสต์: เพิ่มข้อ 21 ใน test_fixes; ทั้ง 6 ชุดผ่าน; ยังไม่ได้ทดสอบกับ Unity/กล้องสดจริง
+
+## 2026-12-08 — รอบ 2 แก้ตามผลตรวจ reviewer
+- (1) `clip_test.extract_raws(path, rotate, flip)` + `orient_frame` (flip ก่อน rotate เหมือนลูปหลัก); `--auto-baseline` ส่ง `args.rotate/args.flip_source`. ยืนยันกับ try_clip/It-1F.mp4: ต้นฉบับ / หมุนเอง 90° + `--rotate 90` / พลิก + `--flip-source` ได้ 2 รอบ penalty [9] เหมือนกันทั้งสาม (ไม่มี [5] เพิ่ม); เทสต์ใช้ mock ตรวจการส่งต่อพารามิเตอร์
+- (2) Calibrator ใช้ `TH["stance_ratio_min/max"]` (0.5/1.25) ตัวเดียวกับข้อ 11 (ลบ `STANCE_RATIO_MIN/MAX` 0.6/1.6); ข้อความ calib_status เป็น "ยืนกางเท้าประมาณช่วงสะโพก ไม่เกินช่วงไหล่"; เทสต์ ratio 1.4 ถูกปฏิเสธ / 0.85 ผ่าน / 0.4 ต่ำไป. TUNING.md แก้แล้ว (บรรทัด 22, 90). ตรวจ try_clip 18 คลิปกับ Calibrator สด: 9 คลิปผ่าน อีก 9 ไม่ผ่านด้วยเหตุอื่น (ไม่เห็นเท้า/ไม่นิ่ง/ไม่เห็นตัวครบ — คลิปตัดกลางท่า ไม่เกี่ยวเกณฑ์ใหม่); It-3F ขึ้นข้อความ "กางเท้ากว้าง" แต่ตัวเลข ratio ช่วง 3 วิแรก 0.8-1.08 จึงเป็นเฟรมท้ายคลิปที่ขยับ ไม่ใช่เกณฑ์ 1.25 ตัดผิด
+- (3) `set_rotate` ตอน PAUSED: ค้าง PAUSED, ล้าง base, ธง `need_recalib`; `resume_from_pause()` (คำสั่ง/ท่ามือ/ปุ่มเว้นวรรค) ไป PREP ถ้ามีธง; recalibrate ล้างธง
+- (4) `--external-menu`: `warn_external_menu` เตือน stderr (ไม่มี --no-turns; ไม่มี --start-now และ --cmd-port) และส่ง `state` MENU ตอนเริ่มถ้ายังอยู่ MENU
+- (6) `captions_path`/`text_burned_in` เข้า index.json และ clip_ready จากผลจริงของ recorder (`ClipRecorder.captions`; เขียนไม่ได้ = null)
+- (7) เอกสาร: camera_lost pointer, โหมดสอน 11 ขั้น, ข้อ 9 ลึกเกิน, คลิปที่กำลังเขียนตอนปิดโปรแกรมไม่มี event (เหลือ .part); (5) NOTES_FOR_UNITY U2/U5 แก้แล้ว; (8) test_synthetic ยกเว้นข้อ 11 เฉพาะเมื่อรอบดีของ mixkit ติดข้อ 11 จริง (ratio 1.556) และพิมพ์ข้อความบอก

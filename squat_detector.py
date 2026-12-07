@@ -145,6 +145,7 @@ class App:
         self.mode = args.mode
         self.rotate = args.rotate                       # องศาหมุนภาพ (เปลี่ยนสดได้ด้วยคำสั่ง set_rotate)
         self.flip_source = bool(args.flip_source)
+        self.need_recalib = False                       # หมุนภาพตอนพัก: baseline เดิมใช้ไม่ได้ → ตอนเล่นต่อให้ Calibrate ใหม่
         self.out = Emitter(args.udp, args.quiet)
         self.tt = ThaiText()
         self.external_menu = bool(getattr(args, "external_menu", False))   # True = เมนูอยู่ที่เกม (Unity): ไม่ทำตามปุ่ม/ท่าของเมนูในตัว แค่ส่ง pointer/gesture ให้เกม
@@ -225,13 +226,14 @@ class App:
             pass
         return False
 
-    def _write_index(self, rep_id, path, dur, annotations):
+    def _write_index(self, rep_id, path, dur, annotations, captions_path=None, text_burned_in=True):
         """clips/index.json = รายการคลิปทั้งเซสชัน ให้เกมอ่านตอนจบเกม (กันพลาด UDP/เกมเปิดทีหลัง)"""
         if not path:
             return True
         with self.index_lock:
             self.clip_index = [c for c in self.clip_index if c["rep_id"] != rep_id]
-            self.clip_index.append({"rep_id": rep_id, "path": path, "duration_s": dur, "annotations": annotations})
+            self.clip_index.append({"rep_id": rep_id, "path": path, "duration_s": dur, "annotations": annotations,
+                                    "captions_path": captions_path, "text_burned_in": text_burned_in})
             self.clip_index.sort(key=lambda c: c["rep_id"])
             return self._write_index_file()
 
@@ -280,6 +282,16 @@ class App:
         self.last_rep = None
         self.set_state("PLAY", t)
 
+    def resume_from_pause(self, t):
+        """เล่นต่อจากพัก; ถ้าหมุนภาพระหว่างพัก (need_recalib) ต้องเตรียมตัว/Calibrate ใหม่แทนเข้า PLAY ด้วย baseline เก่า"""
+        if self.need_recalib:
+            self.need_recalib = False
+            self.calib.reset()
+            self.set_state("PREP", t)
+            self.state_t = t
+        else:
+            self.begin_play(t)
+
     def _emit_calib_status(self, t):
         """บอกเกมว่า Calibrate ติดอะไรอยู่ (เปลี่ยนข้อความ หรือทุก 1 วิ) — ไม่งั้นฝั่งเกมเห็นแค่ state=CALIBRATE ไม่รู้ว่าต้องให้ผู้เล่นทำอะไร"""
         msg = self.calib.message
@@ -293,6 +305,7 @@ class App:
         """Calibrate ใหม่ ถ้าอยู่ตอนจบเทิร์น (TURN_END) ต้องขึ้นเทิร์นใหม่ด้วย ไม่งั้นกลับไป PLAY ด้วยเทิร์นเดิมที่ครบแล้ว
         รอบถัดไปจะจบเทิร์นเดิมซ้ำและบวกดาเมจซ้ำ"""
         self.fast_resume = False
+        self.need_recalib = False
         self._interrupt(t, "recalibrate")             # ย่อค้างอยู่ → ปิด rep_start ด้วย rep_rejected ไม่ให้เกมรอเก้อ
         if self.state == "TURN_END":
             self.turns.new_turn()
@@ -342,7 +355,10 @@ class App:
                 self.rotate = deg
                 with self.ring._lock:                    # ภาพเก่าขนาดคนละแบบ ห้ามปนในคลิป
                     self.ring.buf.clear()
-                if st != "MENU":                         # baseline เดิมใช้ไม่ได้เมื่อภาพหมุน → Calibrate ใหม่ (ตอน MENU ยังไม่มี baseline)
+                if st == "PAUSED":                       # ห้ามออกจากพักเอง: ค้าง PAUSED ไว้ แล้วให้ Calibrate ใหม่ตอน resume
+                    self.base, self.need_recalib = None, True
+                    self.calib.reset()
+                elif st != "MENU":                       # baseline เดิมใช้ไม่ได้เมื่อภาพหมุน → Calibrate ใหม่ (ตอน MENU ยังไม่มี baseline)
                     self.recalibrate(t)
             self.out.emit({"type": "command_ok", "cmd": cmd, "t": round(t, 3), "rotate": self.rotate})
             return
@@ -359,7 +375,7 @@ class App:
             self._interrupt(t, "pause")
             self.set_state("PAUSED", t)
         elif cmd == "resume" and st == "PAUSED":
-            self.begin_play(t)
+            self.resume_from_pause(t)
         elif cmd == "next_turn" and st == "TURN_END":
             self.turns.new_turn()
             self.begin_play(t)
@@ -438,7 +454,7 @@ class App:
         elif st == "PAUSED":
             clicked = self.pause_menu.update(ctrl["pointer"], t)
             if clicked == "RESUME" or gesture == "start":
-                self.begin_play(t)
+                self.resume_from_pause(t)
             elif clicked == "QUIT":
                 self.quit = True
         elif st == "TURN_END":
@@ -503,13 +519,15 @@ class App:
                 # เขียน index.json "ก่อน" ส่ง event เสมอ: เกมที่เห็น clip_ready (หรือ pending_clips=0) แล้วอ่าน index ทันที ต้องเจอคลิปนี้
                 # (เดิมส่ง event ก่อน → ทดลอง 11/11 ครั้ง index ยังไม่มีคลิปที่เพิ่งประกาศ)
                 err = self.recorder.errors.pop(rid, None)
-                index_ok = self._write_index(rid, p, dur, ann)
+                cap = self.recorder.captions.pop(rid, None) if p else None      # จากผลจริงของ recorder (เขียนไม่ได้ = None)
+                burned = bool(self.recorder.burn_text)
+                index_ok = self._write_index(rid, p, dur, ann, cap, burned)
                 # pending_clips = คลิปที่ยังสร้างไม่เสร็จ (ไม่นับอันนี้) → เป็น 0 แปลว่าครบแล้ว
                 self.out.emit({"type": "clip_ready", "rep_id": rid, "path": p, "duration_s": dur,
                                "status": "ok" if p else "failed",
                                "error": None if p else (err or "สร้างคลิปไม่สำเร็จ"),
-                               "captions_path": (str(Path(p).with_suffix(".captions.json")) if p else None),
-                               "text_burned_in": self.args.clip_text == "burn",
+                               "captions_path": cap,
+                               "text_burned_in": burned,
                                "pending_clips": max(self.recorder.pending() - 1, 0),
                                "index_ok": bool(index_ok)})     # false = เขียน index.json ไม่ได้ (ไฟล์ถูกเปิดค้าง) ให้ใช้ path ใน event นี้แทน
             path = self.recorder.save_async(rid, payload["annotations"], self.fps, on_done=done)
@@ -697,6 +715,18 @@ def read_commands(sock) -> list:
     return out
 
 
+def warn_external_menu(args):
+    """--external-menu ต้องมีคำสั่งจากเกมเสมอ: เตือนทาง stderr ถ้าตั้งค่าแล้วจะค้าง (stdout ต้องเป็น JSON ล้วน)"""
+    msgs = []
+    if not args.no_turns:
+        msgs.append("ไม่ได้ใส่ --no-turns: ถึง TURN_END แล้วจะไม่ไปต่อเอง (เมนูอยู่ที่เกม) ให้ใส่ --no-turns")
+    if not args.start_now and not args.cmd_port:
+        msgs.append("ไม่มี --start-now และ --cmd-port: จะค้างที่ MENU ไม่มีใครสั่ง start ได้")
+    for m in msgs:
+        print(f"[external-menu] คำเตือน: {m}", file=sys.stderr, flush=True)
+    return msgs
+
+
 def make_source(args):
     if args.sim_fps or args.sim_drop or args.sim_jitter or args.sim_outage:
         outages = []
@@ -767,7 +797,7 @@ def main(argv=None, source=None):
 
     if args.auto_baseline:
         import clip_test
-        raws, _ = clip_test.extract_raws(args.source)
+        raws, _ = clip_test.extract_raws(args.source, args.rotate, args.flip_source)
         base = sc.calibrate_offline([r for r in raws if r is not None], args.mode)
         if base is None:
             raise RuntimeError("หาค่าฐานจากคลิปไม่ได้ (เห็นตัวครบไม่พอ)")
@@ -778,6 +808,10 @@ def main(argv=None, source=None):
         app.begin_play(0.0)
     elif args.start_now:
         app.start_game(0.0)
+    if args.external_menu:
+        warn_external_menu(args)
+        if app.state == "MENU":                       # บอกเกมว่า Python อยู่ MENU และรอคำสั่ง (ไม่งั้นเกมไม่เห็น event state จนกว่าจะเปลี่ยน)
+            app.out.emit({"type": "state", "state": "MENU", "t": 0.0})
 
     options = mp.tasks.vision.PoseLandmarkerOptions(
         base_options=mp.tasks.BaseOptions(model_asset_path=str(MODEL_PATH)),
@@ -861,7 +895,10 @@ def main(argv=None, source=None):
                     if key == ord(" ") and app.state in ("PLAY", "PAUSED"):
                         if app.state == "PLAY":
                             app._interrupt(t, "pause")
-                        app.set_state("PAUSED" if app.state == "PLAY" else "PLAY", t)
+                        if app.state == "PLAY":
+                            app.set_state("PAUSED", t)
+                        else:
+                            app.resume_from_pause(t)
                         if app.state == "PLAY":
                             app.tracker.reset()
     finally:
