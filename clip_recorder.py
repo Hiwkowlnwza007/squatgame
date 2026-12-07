@@ -58,6 +58,8 @@ def joint_label(a):
     """ป้ายสั้นที่จุดผิด: ข้อ 10 มีสองสาเหตุ (ขึ้นเร็ว / สะโพกขึ้นก่อนไหล่) → เลือกให้ตรงสาเหตุจริง ไม่ใช่ "ขึ้นเร็ว" เสมอ"""
     if a["check_id"] == 10 and "สะโพกขึ้นก่อน" in str(a.get("what_wrong", "")):
         return "สะโพกขึ้นก่อน"
+    if a["check_id"] == 9 and "ลึกเกิน" in str(a.get("what_wrong", "")):
+        return "ย่อลึกเกิน"
     return JOINT_LABEL.get(a["check_id"], a["name"])
 
 

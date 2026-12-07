@@ -792,6 +792,24 @@ def main():
     ok &= check("ข้อ 11: เท้า 0.9 เท่าไหล่ผ่าน / 1.5 กว้างเกิน / 0.3 ชิดเกิน",
                 r_ok["ok"] is True and r_wide["ok"] is False and r_narrow["ok"] is False, f"{r_ok['value']:.2f} {r_wide['value']:.2f} {r_narrow['value']:.2f}")
 
+    # 19) ข้อ 9 ย่อลึกเกินไป (เทรนเนอร์: ลึกเกินก็ไม่ดี)
+    def depth_rep(drop):                                   # drop = สะโพกสูงกว่าเข่ากี่เมตร (ติดลบ = สะโพกต่ำกว่าเข่า)
+        fr = []
+        for k in range(30):
+            P = np.zeros((33, 3)); P[sc.L_HIP] = P[sc.R_HIP] = (0, 0.5, 0)
+            P[sc.L_KNEE] = P[sc.R_KNEE] = (0, 0.5 - drop, 0)
+            fr.append(sc.FrameData(k / 30, P, np.ones(33), float(1.0 - 0.7 * np.sin(np.pi * k / 29)), None))
+        return sc.Rep(fr, 0.0)
+    sc.use_profile("oblique")
+    r_deep, r_fine, r_shallow = (sc.check_09_depth(depth_rep(d), None, "oblique") for d in (-0.12, -0.04, 0.08))
+    ok &= check("ข้อ 9: ลึกเกิน (−0.12) ผิด / พอดี (−0.04) ผ่าน / ตื้น (+0.08) ผิด และข้อความต่างกัน",
+                r_deep["ok"] is False and "ลึกเกิน" in r_deep["issues"][0] and r_fine["ok"] is True
+                and r_shallow["ok"] is False and "ไม่ลึกพอ" in r_shallow["issues"][0],
+                f"{r_deep['value']} {r_fine['value']} {r_shallow['value']}")
+    ok &= check("ข้อ 9 ลึกเกิน: คำแนะนำ/รายละเอียดเป็นเรื่องลึกเกิน ไม่ใช่ 'ย่อลึกขึ้น'",
+                "ไม่ต้องย่อลึกกว่า" in sc.tip_for(r_deep) and "ไม่ต้องลึกกว่านี้" in (sc.detail_text(r_deep) or "")
+                and "ย่อให้ลึกขึ้น" not in sc.tip_for(r_deep))
+
     print("\nผลรวม:", "ผ่านทั้งหมด" if ok else "มีข้อไม่ผ่าน")
     sys.exit(0 if ok else 1)
 
