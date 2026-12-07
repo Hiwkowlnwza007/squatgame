@@ -954,24 +954,52 @@ def main():
         if not expect_ok:
             ok &= check(f"  ข้อความตอน Calibrate ({label}) พูดถึงช่วงสะโพก/ไหล่", "สะโพก" in c.message, c.message)
 
-    # ด่านระยะเท้าใช้มัธยฐานหน้าต่าง: สไปก์ข้อเท้าเฟรมเดียวไม่ทำให้ค้าง; ratio ผิดคงที่ยังถูกปฏิเสธจนรอนาน แล้วปล่อยผ่าน (ข้อ 11 ตัดสินตอนเล่น)
-    c = sc.Calibrator("oblique")
-    res, n_done = None, None
-    for i in range(150):
-        res = c.add(wide_raw(i / 30, 0.40 if i % 10 == 5 else 0.17))      # ratio 0.85 สลับสไปก์ 2.0 ทุก 10 เฟรม
-        if res is not None:
-            n_done = i
-            break
-    ok &= check("Calibrate: ratio 0.85 + สไปก์ 2.0 ทุก 10 เฟรม → ผ่าน (ไม่ค้าง)", res is not None, (n_done, c.message))
-    for half, label in ((0.28, "1.4"), (0.08, "0.4")):
-        c = sc.Calibrator("oblique")
-        done_t = None
-        for i in range(30 * 12):
-            if c.add(wide_raw(i / 30, half)) is not None:
-                done_t = i / 30
+    # ด่านระยะเท้า: มัธยฐานหน้าต่าง, บล็อกจนกว่าจะผ่าน (ไม่มีทางออกตามเวลา), ข้อความคงอยู่ตลอด
+    def run_cal(frames, fps=30):
+        """frames: ลิสต์ของ RawFrame หรือ None → (ผล Baseline หรือ None, ข้อความทุกเฟรมที่ยังไม่ผ่าน, calibrator)"""
+        c, res, msgs = sc.Calibrator("oblique"), None, []
+        for r in frames:
+            res = c.add(r)
+            if res is not None:
                 break
-        ok &= check(f"Calibrate: ratio {label} คงที่ → ปฏิเสธจนเลย CALIB_STANCE_WAIT_S ({sc.CALIB_STANCE_WAIT_S:.0f} วิ) แล้วปล่อยผ่าน (ออกแบบไว้)",
-                    done_t is not None and done_t >= sc.CALIB_STANCE_WAIT_S, done_t)
+            msgs.append(c.message)
+        return res, msgs, c
+    res, _, c = run_cal([wide_raw(i / 30, 0.40 if i % 10 == 5 else 0.17) for i in range(150)])
+    ok &= check("Calibrate: ratio 0.85 + สไปก์ 2.0 สองข้างทุก 10 เฟรม → ผ่าน (ไม่ค้าง)", res is not None, c.message)
+    ok &= check("  event calibrated มี stance_ratio ≈ 0.85", c.stance_ratio is not None and abs(c.stance_ratio - 0.85) < 0.02, c.stance_ratio)
+    for half, label, word in ((0.28, "1.4", "กว้างเกิน"), (0.08, "0.4", "ชิดเกิน")):
+        res, msgs, c = run_cal([wide_raw(i / 30, half) for i in range(30 * 30)])       # 30 วินาที
+        stance_msgs = [m for m in msgs[sc.CALIB_MIN_FRAMES:] if "สะโพก" in m]
+        ok &= check(f"Calibrate: ratio {label} คงที่ 30 วิ → ไม่ผ่านเลย ({word}) และข้อความเรื่องระยะเท้าอยู่ตลอด (ไม่ถูกทับ)",
+                    res is None and len(stance_msgs) == len(msgs[sc.CALIB_MIN_FRAMES:]) and len(stance_msgs) > 800, (res, len(stance_msgs), len(msgs)))
+    # เห็นตัว 0.5 วิ → หาย 6 วิ → กลับมาท่ากว้าง 1.4: ต้องไม่ผ่าน + ขึ้นข้อความระยะเท้า
+    fr = [wide_raw(i / 30, 0.17) for i in range(15)] + [None] * 180 + [wide_raw(6.5 + i / 30, 0.28) for i in range(120)]
+    res, msgs, c = run_cal(fr)
+    ok &= check("Calibrate: เห็นตัว 0.5 วิ→หาย 6 วิ→กลับมากว้าง 1.4 → ไม่ผ่าน และขึ้นข้อความระยะเท้า", res is None and "สะโพก" in c.message, c.message)
+    # เท้ามองไม่เห็น 7 วิในท่ากว้าง → ไม่ผ่าน
+    def nofeet(r):
+        r.vis[[sc.L_HEEL, sc.R_HEEL, sc.L_TOE, sc.R_TOE]] = 0.1
+        return r
+    res, msgs, c = run_cal([nofeet(wide_raw(i / 30, 0.28)) for i in range(30 * 9)])
+    ok &= check("Calibrate: เท้าไม่เห็น 9 วิ ในท่ากว้าง 1.4 → ไม่ผ่านเพราะระยะเท้า", res is None and "สะโพก" in c.message, c.message)
+    # ยืนกว้างแล้วแก้เป็น 0.9 → ผ่านได้ และ baseline ใช้ท่าที่แก้แล้ว (ตัวอย่างทั้งหมดใน baseline มาจากช่วงท่าที่แก้แล้ว)
+    fr = [wide_raw(i / 30, 0.28) for i in range(60)] + [wide_raw((60 + i) / 30, 0.18) for i in range(90)]
+    res, msgs, c = run_cal(fr)
+    ok &= check("Calibrate: ยืนกว้างแล้วแก้เป็น ratio 0.9 → ผ่าน และ stance_ratio ที่รายงาน ≈ 0.9 (ไม่ปนท่ากว้าง)",
+                res is not None and abs(c.stance_ratio - 0.9) < 0.03, (c.stance_ratio, c.message))
+    ratios_in_base = [float(np.linalg.norm(s.W[sc.L_ANK] - s.W[sc.R_ANK]) / np.linalg.norm(s.W[sc.L_SH] - s.W[sc.R_SH])) for s in c.samples]
+    ok &= check("  ตัวอย่างที่ใช้ทำ baseline ทุกเฟรมเป็นท่าที่แก้แล้ว (<1.25)", bool(ratios_in_base) and max(ratios_in_base) < 1.25, max(ratios_in_base))
+    # สไปก์ข้างเดียว (ข้อเท้าข้างเดียวพุ่ง): ด่านระยะเท้าใช้มัธยฐานจึงไม่บล็อก แต่ด่านความนิ่ง (ข้อเท้าขยับ >3 ซม.) ยังทำงานตามออกแบบเดิม
+    def one_side_spike(i):
+        r = standing_raw(i / 30)
+        if i % 10 == 5:
+            r.W[sc.L_ANK][0] += 0.25
+        return r
+    res, msgs, c = run_cal([one_side_spike(i) for i in range(30 * 4)])
+    ok &= check("Calibrate: สไปก์ข้อเท้าข้างเดียวทุก 10 เฟรม (4 วิ) → ไม่ผ่าน เพราะด่านความนิ่ง (ไม่ใช่ด่านระยะเท้า)",
+                res is None and "สะโพก" not in c.message, c.message)
+    res, msgs, c = run_cal([one_side_spike(i) if i == 5 else standing_raw(i / 30) for i in range(90)])
+    ok &= check("Calibrate: สไปก์ข้างเดียวเฟรมเดียว → ผ่านเมื่อเฟรมนั้นออกจากหน้าต่าง", res is not None, c.message)
 
     # set_rotate ตอน PAUSED: ห้ามออกจากพัก, resume แล้วต้อง Calibrate ใหม่
     with tempfile.TemporaryDirectory() as tmp:

@@ -214,6 +214,9 @@ def validate(raw, clips_dir, no_turns):
     for need in ("calibrated", "summary"):
         if need not in types:
             problems.append(f"ไม่มี event {need}")
+    for c in (e for e in ev if e["type"] == "calibrated"):
+        if "stance_ratio" not in c or not (c["stance_ratio"] is None or isinstance(c["stance_ratio"], (int, float))):
+            problems.append("calibrated ต้องมี stance_ratio (ตัวเลข หรือ null ตอน --auto-baseline)")
     s = [e for e in ev if e["type"] == "summary"]
     if s and not all(v is None or isinstance(v, (int, float, dict)) for k, v in s[0].items() if k != "type"):
         problems.append("summary มีชนิดข้อมูลแปลก")

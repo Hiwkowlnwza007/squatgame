@@ -437,7 +437,9 @@ class App:
             if base is not None:
                 self.base = base
                 self.out.emit({"type": "calibrated", "fwd_known": base.fwd_known, "mode": self.mode,
-                               "hip_height_m": round(base.hip_h, 3), "rotate": self.rotate,
+                               "hip_height_m": round(base.hip_h, 3),
+                               "stance_ratio": None if self.calib.stance_ratio is None else round(self.calib.stance_ratio, 2),
+                               "rotate": self.rotate,
                                "flip_source": self.flip_source})
                 self.begin_play(t)
         elif st == "PLAY":
@@ -803,7 +805,7 @@ def main(argv=None, source=None):
             raise RuntimeError("หาค่าฐานจากคลิปไม่ได้ (เห็นตัวครบไม่พอ)")
         app.base = base
         app.out.emit({"type": "calibrated", "fwd_known": base.fwd_known, "mode": args.mode,
-                      "hip_height_m": round(base.hip_h, 3), "auto_baseline": True,
+                      "hip_height_m": round(base.hip_h, 3), "auto_baseline": True, "stance_ratio": None,
                       "rotate": app.rotate, "flip_source": app.flip_source})
         app.begin_play(0.0)
     elif args.start_now:

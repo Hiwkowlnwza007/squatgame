@@ -33,8 +33,8 @@ CALIB_KNEE_WAIT_S = 10.0    # รอ Calibrate เกินเท่านี้
 MAX_REP_S = 12.0            # รอบเดียว (ย่อ→ลุก) นานเกินนี้ถือว่าไม่ใช่สควอช (นั่งพัก/คุกเข่า) ไม่นับ — ค่าประมาณ (สควอชปกติ 1-3 วิ)
 CALIB_RELAX_AFTER_S = 5.0  # รอ Calibrate เกินเท่านี้ → ผ่อนเกณฑ์ "นิ่ง" ทีละขั้น (เกณฑ์ 3 ซม. อาจเข้มเกินสำหรับคนจริง/กล้องสั่น) กันค้างไม่มีวันจบ
 CALIB_RELAX_MAX = 3.0      # ผ่อนได้สูงสุดกี่เท่าของ CALIB_STILL_M (3 เท่า = 9 ซม.) ค่าประมาณ ต้องวัดความนิ่งกับคนจริงที่ 2-3 ม.
-CALIB_STANCE_WIN = 15    # ด่านระยะเท้าตอน Calibrate: ตัดสินจากมัธยฐาน ratio ของกี่เฟรมล่าสุด (เฟรมกระตุกเฟรมเดียวไม่ทำให้ค้าง)
-CALIB_STANCE_WAIT_S = 6.0  # รอนานเกินนี้ → ปล่อยผ่านด่านระยะเท้า (ให้ข้อ 11 ตัดสินตอนเล่น) แต่ยังบอกผู้เล่นทาง calib_status
+CALIB_STANCE_WIN = 15    # ด่านระยะเท้าตอน Calibrate: ตัดสินจากมัธยฐาน ratio ของกี่ "เฟรม" ล่าสุด (เฟรมกระตุกเฟรมเดียวไม่ทำให้ค้าง)
+                         # ด่านนี้ "บล็อกจนกว่าจะผ่าน" ไม่มีทางออกตามเวลา (ท่ากว้างเป็น baseline ทำให้ข้อ 5/11 ผิดทั้งเซ็ต)
 CALIB_FEET_WAIT_S = 6.0  # ไม่เห็นเท้า (ส้น/ปลายเท้า) นานเท่านี้ ยอม Calibrate ต่อแบบไม่มีแกน fwd (ข้อ 1, 6, ลำตัวโน้มจะวัดไม่ได้)
                          # ค่าตั้งต้น — กันเกมค้างถ้าตั้งกล้องแล้วเห็นเท้าไม่ได้จริงๆ
 
@@ -454,6 +454,7 @@ class Calibrator:
         self.baseline: Baseline | None = None
         self._nofeet_since: float | None = None
         self._t0: float | None = None          # เวลาที่เริ่มรอ Calibrate (ไว้ผ่อนเกณฑ์นิ่งเมื่อรอนาน)
+        self.stance_ratio: float | None = None  # มัธยฐาน ratio ระยะเท้า ตอน Calibrate สำเร็จ (ส่งใน event calibrated)
         self._ratios: list[float] = []         # ratio ระยะเท้า÷ไหล่ ของเฟรมล่าสุด (หน้าต่างเลื่อน)
 
     def reset(self):
@@ -462,6 +463,7 @@ class Calibrator:
         self._nofeet_since = None
         self._t0 = None
         self._ratios = []
+        self.stance_ratio = None
 
     @property
     def progress(self) -> float:
@@ -475,6 +477,10 @@ class Calibrator:
             self._ratios = []
             self.message = "มองไม่เห็นตัวครบ ถอยให้เห็นทั้งตัว"
             return None
+        if self.samples and raw.t - self.samples[-1].t > MAX_GAP_S:
+            self.samples.clear()                      # ภาพขาดช่วง → เริ่มเก็บใหม่ ไม่ต่อข้ามช่องว่าง (ratio เก่าก็ทิ้งด้วย)
+            self._ratios = []
+        # (core_visible ข้างบนตรวจแล้วว่าไหล่/ข้อเท้าทั้งสองข้างเห็นพอ — เกณฑ์เดียวกับข้อ 11)
         sh = np.linalg.norm(raw.W[R_SH] - raw.W[L_SH])
         ank = np.linalg.norm(raw.W[R_ANK] - raw.W[L_ANK])
         ratio = ank / max(sh, 1e-6)
@@ -493,27 +499,26 @@ class Calibrator:
                 self.samples.clear()
                 self.message = "มองไม่เห็นเท้า ถอยหลังหรือปรับกล้องให้เห็นถึงปลายเท้า"
                 return None
-        if self.samples and raw.t - self.samples[-1].t > MAX_GAP_S:
-            self.samples.clear()                      # ภาพขาดช่วง → เริ่มเก็บใหม่ ไม่ต่อข้ามช่องว่าง
         self.samples.append(raw)
         self.message = "นิ่งไว้..." if feet_ok else "นิ่งไว้... (ไม่เห็นเท้า: บางข้อจะวัดไม่ได้)"
         while len(self.samples) > 1 and raw.t - self.samples[0].t > CALIB_S * 1.5:
             self.samples.pop(0)                       # เก็บแค่หน้าต่างล่าสุด
+        # ด่านระยะเท้า (เกณฑ์เดียวกับข้อ 11): มัธยฐาน ratio ของหน้าต่างล่าสุด (ไม่ตัดสินจากเฟรมเดียว)
+        # ไม่ผ่าน = บล็อกจนกว่าผู้เล่นจะปรับท่า (ไม่มีทางออกตามเวลา) และล้างตัวอย่าง → baseline มาจากท่าที่แก้แล้วเท่านั้น
+        # ข้อความเรื่องระยะเท้าต้องไม่ถูกทับ จึงตั้งหลังข้อความ "นิ่งไว้..." แล้ว return ทันที
+        med = float(np.median(self._ratios))
+        if len(self._ratios) >= CALIB_MIN_FRAMES:
+            stance_msg = None
+            if med > TH["stance_ratio_max"]:
+                stance_msg = "กางเท้ากว้างเกินไป ยืนกางเท้าประมาณช่วงสะโพก ไม่เกินช่วงไหล่"
+            elif med < TH["stance_ratio_min"]:
+                stance_msg = "เท้าชิดเกินไป กางเท้าให้ห่างอีกนิด ประมาณช่วงสะโพก (ไม่เกินช่วงไหล่)"
+            if stance_msg:
+                self.samples.clear()
+                self.message = stance_msg
+                return None
         if len(self.samples) < CALIB_MIN_FRAMES or self.samples[-1].t - self.samples[0].t < CALIB_S * 0.95:
             return None
-        # ด่านระยะเท้า (เกณฑ์เดียวกับข้อ 11): มัธยฐาน ratio ของหน้าต่างล่าสุด; ไม่ล้างตัวอย่างเพราะเฟรมเดียว;
-        # รอเกิน CALIB_STANCE_WAIT_S ปล่อยผ่าน (ข้อ 11 ตัดสินตอนเล่น) แต่ยังบอกผู้เล่น
-        med = float(np.median(self._ratios))
-        stance_msg = None
-        if med > TH["stance_ratio_max"]:
-            stance_msg = "กางเท้ากว้างเกินไป ยืนกางเท้าประมาณช่วงสะโพก ไม่เกินช่วงไหล่"
-        elif med < TH["stance_ratio_min"]:
-            stance_msg = "เท้าชิดเกินไป ยืนกางเท้าประมาณช่วงสะโพก ไม่เกินช่วงไหล่"
-        if stance_msg:
-            self.message = stance_msg
-            if raw.t - self._t0 < CALIB_STANCE_WAIT_S:
-                self.samples.pop(0)
-                return None
         # ต้องยืนเหยียดเข่า ไม่งั้นนิ่งในท่าย่อครึ่งก็ถูกเก็บเป็นค่าฐาน (นับรอบและทุกเกณฑ์จะผิดทั้งเซสชัน)
         # ตัดสินจากมัธยฐานทั้งหน้าต่าง (ไม่ล้างเพราะเฟรมเดียว) และเลิกด่านนี้เมื่อรอนานเกิน CALIB_KNEE_WAIT_S
         if raw.t - self._t0 < CALIB_KNEE_WAIT_S:
@@ -536,6 +541,7 @@ class Calibrator:
             self.message = "ค่าฐานผิดปกติ ลองใหม่"
             return None
         self.baseline = base
+        self.stance_ratio = med
         self.message = "Calibrate สำเร็จ"
         return base
 
