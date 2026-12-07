@@ -1036,15 +1036,15 @@ def main():
 
     # 24) รอบ 6: ด่านเข่า/นิ่งนับเวลาใหม่หลังติดด่านระยะเท้า; pause ตอน PREP/CALIBRATE; dropped_frames None
     def bent(r, knee_drop=0.0):
-        """ย่อเข่าเล็กน้อย: ลดมุมเข่าลงเหลือ ~119° โดยขยับข้อเท้าเข้าด้านหน้า (ทำให้ต้นขา-หน้าแข้งงอ)"""
+        """ย่อเข่าเล็กน้อย: ลดมุมเข่าลงเหลือ ~113° โดยขยับข้อเท้าเข้าด้านหน้า (ทำให้ต้นขา-หน้าแข้งงอ)"""
         for k, a in ((sc.L_KNEE, sc.L_ANK), (sc.R_KNEE, sc.R_ANK)):
             r.W[k][2] -= 0.28
         return r
     ang = sc._knee_angle(bent(standing_raw(0)).W, sc.L_HIP, sc.L_KNEE, sc.L_ANK)
-    ok &= check("(ตัวช่วยเทสต์) เข่างอ ~119° จริง", 110 < ang < 128, ang)
+    ok &= check("(ตัวช่วยเทสต์) เข่างอ ~113° จริง", 110 < ang < 128, ang)
     fr = [wide_raw(i / 30, 0.28) for i in range(30 * 11)] + [bent(wide_raw((330 + i) / 30, 0.18)) for i in range(30 * 6)]
     res, msgs, c = run_cal(fr)
-    ok &= check("กว้าง 11 วิ → แก้ ratio แต่เข่างอ ~119° → ไม่ผ่าน (ด่านเข่านับเวลาใหม่ ไม่หมดเวลาไปก่อน)", res is None, c.message)
+    ok &= check("กว้าง 11 วิ → แก้ ratio แต่เข่างอ ~113° → ไม่ผ่าน (ด่านเข่านับเวลาใหม่ ไม่หมดเวลาไปก่อน)", res is None, c.message)
     base_bent = [bent(wide_raw(i / 30, 0.18)) for i in range(30 * 6)]
     res, msgs, c = run_cal(base_bent)
     ok &= check("ไม่ติดด่านระยะเท้า: เข่างอ 6 วิ ยังไม่ผ่าน (ด่านเข่าเดิม)", res is None, c.message)
@@ -1057,9 +1057,9 @@ def main():
         return r
     fr = [wide_raw(i / 30, 0.28) for i in range(30 * 15)] + [sway(450 + i, 0.035) for i in range(30 * 4)]
     res, msgs, c = run_cal([wide_raw(i / 30, 0.28) for i in range(30 * 15)] + [sway(450 + i, 0.035) for i in range(30 * 4)])
-    ok &= check("กว้าง 15 วิ → แก้ ratio แต่ข้อเท้าส่าย ±3.5 ซม. (ptp 7 ซม.) → ไม่ผ่านด่านนิ่ง (ผ่อนนับจากหลังติดด่านระยะเท้า)", res is None, c.message)
+    ok &= check("กว้าง 15 วิ → แก้ ratio แต่ข้อเท้าซ้ายส่าย ±3.5 ซม. (ข้อเท้าขยับ 7 ซม. จุดกึ่งกลางสองข้อเท้าขยับ ~3.5 ซม. เกินเกณฑ์นิ่ง 3 ซม.) → ไม่ผ่านด่านนิ่ง (ผ่อนนับจากหลังติดด่านระยะเท้า)", res is None, c.message)
     res, msgs, c = run_cal([sway(i, 0.035) for i in range(30 * 12)])
-    ok &= check("ไม่ติดด่านระยะเท้า: ข้อเท้าส่าย 7 ซม. รอเกิน 10 วิ ผ่านด้วยการผ่อนความนิ่งเดิม", res is not None, c.message)
+    ok &= check("ไม่ติดด่านระยะเท้า: ข้อเท้าซ้ายส่าย ±3.5 ซม. (กึ่งกลางขยับ ~3.5 ซม.) รอเกิน 10 วิ ผ่านด้วยการผ่อนความนิ่งเดิม", res is not None, c.message)
 
     with tempfile.TemporaryDirectory() as tmp:
         for st0 in ("PREP", "CALIBRATE"):
@@ -1087,6 +1087,47 @@ def main():
         app = sd.main(["--headless", "--quiet", "--no-clips", "--clips-dir", tmp], source=_NoCounterSource())
         summ = [e for e in app.out.log if e["type"] == "summary"][0]
         ok &= check("summary.dropped_frames เป็น None เมื่อแหล่งภาพไม่มีตัวนับ", "dropped_frames" in summ and summ["dropped_frames"] is None, summ)
+
+    # 25) รอบ 7: hysteresis + บล็อกสั้นไม่ล้าง/ไม่รีเซ็ตนาฬิกา
+    def noisy_stance(mean, seed, sway=0.0075, T=15, sig=0.1):
+        rng = np.random.default_rng(seed)
+        c = sc.Calibrator("oblique")
+        for i in range(T * 30):
+            r = standing_raw(i / 30)
+            h = max(0.2, mean + rng.normal(0, sig)) * 0.4 / 2
+            r.W[sc.L_ANK][0], r.W[sc.R_ANK][0] = h + rng.normal(0, sway), -h
+            if c.add(r) is not None:
+                return i / 30, c
+        return None, c
+    for sway in (0.0075, 0.015):
+        times = [noisy_stance(1.225, sd_, sway)[0] for sd_ in range(8)]
+        ok &= check(f"ratio จริง 1.225 + noise σ0.1 + ข้อเท้าแกว่ง σ{sway * 100:.2f} ซม. (8 seed) → ผ่านภายใน 15 วิ ทุก seed",
+                    all(t_ is not None for t_ in times), times)
+    # ratio สลับ 1.2/1.3 ทุก 3 วิ (เริ่มที่ 1.3): ออกแบบไว้ว่าบล็อกช่วง 1.3 แล้วคลายเมื่อมัธยฐานกลับ ≤1.20 → ผ่านภายใน ~8 วิ และ baseline ไม่ใช่ท่ากว้าง
+    c = sc.Calibrator("oblique")
+    rng = np.random.default_rng(0)
+    done = None
+    for i in range(30 * 30):
+        r = standing_raw(i / 30)
+        h = ((1.2 if (i // 90) % 2 else 1.3) + rng.normal(0, 0.03)) * 0.4 / 2
+        r.W[sc.L_ANK][0], r.W[sc.R_ANK][0] = h, -h
+        if c.add(r) is not None:
+            done = i / 30
+            break
+    ok &= check("ratio สลับ 1.3/1.2 ทุก 3 วิ → ผ่านภายใน 8 วิ และ stance_ratio ที่รายงาน ≤1.25",
+                done is not None and done <= 8 and c.stance_ratio <= 1.25, (done, c.stance_ratio))
+    # บล็อกสั้น (<1 วิ) ไม่รีเซ็ตนาฬิกาเข่า/นิ่ง และไม่ล้างตัวอย่าง; บล็อกต่อเนื่อง ≥1 วิ รีเซ็ต
+    c = sc.Calibrator("oblique")
+    for i in range(12):
+        c.add(wide_raw(i / 30, 0.17))
+    n_before = len(c.samples)
+    for i in range(12, 40):                                  # กว้าง 1.4 ~0.9 วิ (มัธยฐานเกิน >1.25 ต่อเนื่อง < 1 วิ ในส่วนที่บล็อก)
+        c.add(wide_raw(i / 30, 0.28))
+    ok &= check("บล็อกสั้นจนยังไม่ถึง CALIB_STANCE_BLOCK_RESET_S → _stance_t ยังไม่ถูกตั้ง", c._stance_t is None or c._blocked is False, (c._stance_t, c._blocked))
+    c = sc.Calibrator("oblique")
+    for i in range(90):
+        c.add(wide_raw(i / 30, 0.28))
+    ok &= check("บล็อกต่อเนื่องเกิน 1 วิ → _stance_t ถูกตั้ง และล้างตัวอย่าง", c._stance_t is not None and len(c.samples) == 0, (c._stance_t, len(c.samples)))
 
     # 23) tutorial scored สะท้อน PENALIZED_IDS
     got = [s_["scored"] for s_ in sc.tutorial_steps()]

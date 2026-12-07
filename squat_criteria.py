@@ -33,6 +33,10 @@ CALIB_KNEE_WAIT_S = 10.0    # รอ Calibrate เกินเท่านี้
 MAX_REP_S = 12.0            # รอบเดียว (ย่อ→ลุก) นานเกินนี้ถือว่าไม่ใช่สควอช (นั่งพัก/คุกเข่า) ไม่นับ — ค่าประมาณ (สควอชปกติ 1-3 วิ)
 CALIB_RELAX_AFTER_S = 5.0  # รอ Calibrate เกินเท่านี้ → ผ่อนเกณฑ์ "นิ่ง" ทีละขั้น (เกณฑ์ 3 ซม. อาจเข้มเกินสำหรับคนจริง/กล้องสั่น) กันค้างไม่มีวันจบ
 CALIB_RELAX_MAX = 3.0      # ผ่อนได้สูงสุดกี่เท่าของ CALIB_STILL_M (3 เท่า = 9 ซม.) ค่าประมาณ ต้องวัดความนิ่งกับคนจริงที่ 2-3 ม.
+CALIB_STANCE_HYST = 0.05  # hysteresis ของด่านระยะเท้า: เริ่มบล็อกเมื่อมัธยฐาน >max หรือ <min แต่เมื่อบล็อกอยู่ต้องกลับเข้า max-0.05 / min+0.05 ถึงคลาย
+                          # (ratio ต่อเฟรมแกว่งมาก ผู้เล่นที่ยืนถูกที่ ~1.2 จะไม่กระพริบเข้า-ออก) ค่าตั้งต้น ยังไม่ได้จูนกับคนจริง
+CALIB_STANCE_BLOCK_RESET_S = 1.0  # บล็อกต่อเนื่องนานเท่านี้ถึงถือว่า "ต้องแก้ท่า": ล้างตัวอย่าง + นับเวลาด่านเข่า/ผ่อนนิ่งใหม่
+                                  # (บล็อกสั้นกว่านี้แค่ไม่นับเฟรมนั้น ไม่ล้างตัวอย่าง ไม่รีเซ็ตนาฬิกา) ค่าตั้งต้น
 CALIB_STANCE_WIN = 15    # ด่านระยะเท้าตอน Calibrate: ตัดสินจากมัธยฐาน ratio ของกี่ "เฟรม" ล่าสุด (เฟรมกระตุกเฟรมเดียวไม่ทำให้ค้าง)
                          # ด่านนี้ "บล็อกจนกว่าจะผ่าน" ไม่มีทางออกตามเวลา (ท่ากว้างเป็น baseline ทำให้ข้อ 5/11 ผิดทั้งเซ็ต)
 CALIB_FEET_WAIT_S = 6.0  # ไม่เห็นเท้า (ส้น/ปลายเท้า) นานเท่านี้ ยอม Calibrate ต่อแบบไม่มีแกน fwd (ข้อ 1, 6, ลำตัวโน้มจะวัดไม่ได้)
@@ -454,6 +458,9 @@ class Calibrator:
         self.baseline: Baseline | None = None
         self._nofeet_since: float | None = None
         self._t0: float | None = None          # เวลาที่เริ่มรอ Calibrate (ไว้ผ่อนเกณฑ์นิ่งเมื่อรอนาน)
+        self._last_t: float | None = None      # เวลาเฟรมก่อนหน้าที่ได้รับ (ตรวจช่องว่างภาพ; ใช้ samples[-1] ไม่ได้เพราะเฟรมที่โดนบล็อกถูกถอนออก)
+        self._blocked = False                  # ด่านระยะเท้ากำลังบล็อกอยู่ (ไว้ทำ hysteresis)
+        self._stance_since: float | None = None  # เวลาที่เริ่มบล็อกต่อเนื่องรอบนี้
         self._stance_t: float | None = None    # เวลาล่าสุดที่ถูกด่านระยะเท้าบล็อก: ด่านเข่า/ผ่อนความนิ่ง นับเวลาจากตรงนี้ (ไม่ใช่เวลาที่ยืนกว้างอยู่)
         self.stance_ratio: float | None = None  # มัธยฐาน ratio ระยะเท้า ตอน Calibrate สำเร็จ (ส่งใน event calibrated)
         self._ratios: list[float] = []         # ratio ระยะเท้า÷ไหล่ ของเฟรมล่าสุด (หน้าต่างเลื่อน)
@@ -464,7 +471,9 @@ class Calibrator:
         self._nofeet_since = None
         self._t0 = None
         self._ratios = []
+        self._blocked, self._stance_since = False, None
         self._stance_t = None
+        self._last_t = None
         self.stance_ratio = None
 
     @property
@@ -477,11 +486,16 @@ class Calibrator:
         if raw is None or not core_visible(raw.vis):
             self.samples.clear()
             self._ratios = []
+            self._blocked, self._stance_since = False, None
+            self._last_t = None
             self.message = "มองไม่เห็นตัวครบ ถอยให้เห็นทั้งตัว"
             return None
-        if self.samples and raw.t - self.samples[-1].t > MAX_GAP_S:
+        gap = self._last_t is not None and raw.t - self._last_t > MAX_GAP_S
+        self._last_t = raw.t
+        if gap:
             self.samples.clear()                      # ภาพขาดช่วง → เริ่มเก็บใหม่ ไม่ต่อข้ามช่องว่าง (ratio เก่าก็ทิ้งด้วย)
             self._ratios = []
+            self._blocked, self._stance_since = False, None
         # (core_visible ข้างบนตรวจแล้วว่าไหล่/ข้อเท้าทั้งสองข้างเห็นพอ — เกณฑ์เดียวกับข้อ 11)
         sh = np.linalg.norm(raw.W[R_SH] - raw.W[L_SH])
         ank = np.linalg.norm(raw.W[R_ANK] - raw.W[L_ANK])
@@ -510,16 +524,25 @@ class Calibrator:
         # ข้อความเรื่องระยะเท้าต้องไม่ถูกทับ จึงตั้งหลังข้อความ "นิ่งไว้..." แล้ว return ทันที
         med = float(np.median(self._ratios))
         if len(self._ratios) >= CALIB_MIN_FRAMES:
+            h = CALIB_STANCE_HYST if self._blocked else 0.0       # กำลังบล็อกอยู่ = ต้องกลับเข้าในเกณฑ์อีก h ถึงคลาย
             stance_msg = None
-            if med > TH["stance_ratio_max"]:
+            if med > TH["stance_ratio_max"] - h:
                 stance_msg = "กางเท้ากว้างเกินไป ยืนกางเท้าประมาณช่วงสะโพก ไม่เกินช่วงไหล่"
-            elif med < TH["stance_ratio_min"]:
+            elif med < TH["stance_ratio_min"] + h:
                 stance_msg = "เท้าชิดเกินไป กางเท้าให้ห่างอีกนิด ประมาณช่วงสะโพก (ไม่เกินช่วงไหล่)"
             if stance_msg:
-                self._stance_t = raw.t
-                self.samples.clear()
+                self._blocked = True
+                if self._stance_since is None:
+                    self._stance_since = raw.t
                 self.message = stance_msg
+                if raw.t - self._stance_since >= CALIB_STANCE_BLOCK_RESET_S:
+                    # บล็อกต่อเนื่องนาน = ผู้เล่นต้องแก้ท่า: ล้างตัวอย่าง (baseline ไม่ปนท่าผิด) และเริ่มนับเวลาด่านเข่า/ผ่อนนิ่งใหม่
+                    self._stance_t = raw.t
+                    self.samples.clear()
+                else:
+                    self.samples.pop()                    # บล็อกสั้น: ไม่นับเฟรมนี้เฉยๆ ไม่ล้างตัวอย่างเดิม ไม่รีเซ็ตนาฬิกา
                 return None
+            self._blocked, self._stance_since = False, None
         if len(self.samples) < CALIB_MIN_FRAMES or self.samples[-1].t - self.samples[0].t < CALIB_S * 0.95:
             return None
         # ต้องยืนเหยียดเข่า ไม่งั้นนิ่งในท่าย่อครึ่งก็ถูกเก็บเป็นค่าฐาน (นับรอบและทุกเกณฑ์จะผิดทั้งเซสชัน)
