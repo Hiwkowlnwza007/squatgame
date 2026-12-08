@@ -1212,14 +1212,57 @@ def main():
     res, msgs, c = run_cal([wide_raw(i / 5, 0.28) for i in range(5 * 60)])
     ok &= check("ratio 1.4 คงที่ @5fps 60 วิ → ไม่ผ่าน", res is None, c.message)
     for fps_ in (5, 7):
-        res, msgs, c = run_cal([wide_raw(i / fps_, 0.28) for i in range(max(2, fps_ // 2))] + [bent(wide_raw((fps_ // 2 + i) / fps_, 0.18)) for i in range(fps_ * 9)])
-        ok &= check(f"กว้างแล้วเข่างอ ~113° @{fps_}fps → ไม่ผ่านก่อนด่านเข่าหมดเวลา (9 วิ)", res is None, c.message)
+        n_w = sc.CALIB_STANCE_WIN + 5                        # เฟรมกว้าง 20 เฟรม (≥ CALIB_STANCE_WIN) ให้ด่านระยะเท้าบล็อกจริง
+        res, msgs, c = run_cal([wide_raw(i / fps_, 0.28) for i in range(n_w)] + [bent(wide_raw((n_w + i) / fps_, 0.18)) for i in range(fps_ * 9)])
+        ok &= check(f"กว้างแล้วเข่างอ ~113° @{fps_}fps: เคยมีข้อความระยะเท้าก่อนเข่างอ และไม่ผ่านก่อนด่านเข่าหมดเวลา (9 วิ)",
+                    res is None and any("สะโพก" in m for m in msgs[:n_w]), c.message)
     res, c = knee_ratio_of(wide_cases(5, 2, 0.32))
     ok &= check("ไม่นิ่ง 3 วิ → กาง 1.6 นาน 2 เฟรม @5fps → ยืน 0.9: ผ่าน และไม่มีเฟรมกว้างใน baseline (ตัวกรอง/ล้างตัวอย่างใช้ได้ที่ fps ต่ำ)",
                 res is not None and n_wide_in(c) == 0 and abs(c.baseline.feat["knee_ratio"] - k_clean) <= 0.02, (res is not None, n_wide_in(c) if res is not None else None))
     for fps_ in (3, 3.5):
         res, msgs, c = run_cal([wide_raw(i / fps_, 0.18) for i in range(int(20 * fps_))])
         ok &= check(f"กล้อง {fps_} fps (<4) → ไม่ผ่าน และข้อความบอกว่ากล้องช้าเกินไป (ไม่ค้าง 'นิ่งไว้...')", res is None and "กล้องช้าเกินไป" in c.message, c.message)
+    # 2 และ 3.7 fps ก็ไม่ผ่านพร้อมข้อความ; progress ต้องเป็น 0 ตอนกล้องช้า (UI ไม่ขึ้น 100% ทั้งที่ไม่ผ่าน)
+    for fps_ in (2, 3.7):
+        res, msgs, c = run_cal([wide_raw(i / fps_, 0.18) for i in range(int(25 * fps_))])
+        ok &= check(f"กล้อง {fps_} fps (<~3.8) → ไม่ผ่าน, ข้อความกล้องช้า, progress = 0", res is None and "กล้องช้าเกินไป" in c.message and c.progress == 0.0, (c.message, c.progress))
+    # progress ที่ fps ปกติ ไม่ถอย (ยืนนิ่ง) และขึ้นถึงเกือบ 1 ก่อนผ่าน
+    for fps_ in (30, 10, 5):
+        c, pr = sc.Calibrator("oblique"), []
+        for i in range(int(3 * fps_)):
+            r_ = c.add(wide_raw(i / fps_, 0.18))
+            pr.append(c.progress)
+            if r_ is not None:
+                break
+        ok &= check(f"progress @{fps_}fps ยืนนิ่ง: ไม่ลดลงระหว่างทาง", all(b_ >= a_ - 1e-9 for a_, b_ in zip(pr, pr[1:])), pr)
+    # timestamp jitter ±20% @4fps (seed คงที่ 0-9): ยืนนิ่ง 0.9 ผ่านทุก seed ข้อความกล้องช้าวูบได้ช่วงเริ่ม (ไม่เกิน 15% ของเฟรม); ตอน 'ไม่นิ่ง' 40 วิ (ไม่ผ่าน) ขึ้นไม่เกิน 10% ของเฟรม (วัดได้ ~6%)
+    # เกณฑ์ที่ยอมรับ: มัธยฐาน dt ของเฟรมล่าสุด 40 ค่า เทียบ 1/3.8 = 0.263 วิ (4 fps ปกติ = 0.25 ± jitter)
+    tot_slow = tot_n_cal = 0
+    for seed_ in range(10):
+        rng = np.random.default_rng(seed_)
+        c, t_, done = sc.Calibrator("oblique"), 0.0, None
+        for i in range(40):
+            t_ += 0.25 * (1 + rng.uniform(-0.2, 0.2))
+            if c.add(wide_raw(t_, 0.18)) is not None:
+                done = t_
+                break
+            tot_slow += "กล้องช้า" in c.message
+            tot_n_cal += 1
+        ok &= check(f"jitter ±20% @4fps (seed {seed_}) ยืนนิ่ง → ผ่านภายใน 6 วิ", done is not None and done <= 6.0, done)
+    # ช่วงเริ่มต้นมี dt แค่ 6-7 ค่า มัธยฐานยังแกว่ง จึงอาจขึ้นข้อความวูบเดียวได้ (ไม่กระทบการผ่าน) → ยอมรับไม่เกิน 15% ของเฟรมช่วงยืนนิ่ง
+    ok &= check("jitter ±20% @4fps ตอนยืนนิ่ง (10 seed): ข้อความกล้องช้าขึ้นไม่เกิน 15% ของเฟรม", tot_slow <= 0.15 * tot_n_cal, (tot_slow, tot_n_cal))
+    slow_n = n_ = 0
+    for seed_ in range(10):
+        rng = np.random.default_rng(seed_)
+        c, t_ = sc.Calibrator("oblique"), 0.0
+        for i in range(160):                                  # ~40 วิ ข้อเท้าแกว่งแกน z ไม่ให้จบ
+            t_ += 0.25 * (1 + rng.uniform(-0.2, 0.2))
+            r_ = wide_raw(t_, 0.18)
+            dz = 0.05 if i % 2 else -0.05
+            r_.W[sc.L_ANK][2] += dz; r_.W[sc.R_ANK][2] += dz
+            c.add(r_)
+            n_ += 1; slow_n += "กล้องช้า" in c.message
+    ok &= check("jitter ±20% @4fps ตอนไม่จบ 40 วิ: ข้อความกล้องช้าไม่เกิน 10% ของเฟรม (วัดได้ ~6%)", slow_n <= 0.10 * n_, (slow_n, n_))
     # ข้อความไม่กะพริบ: ratio แกว่งรอบเกณฑ์ → ข้อความระยะเท้าคงอย่างน้อย CALIB_STANCE_MSG_HOLD_S หลังบล็อกครั้งล่าสุด
     c = sc.Calibrator("oblique")
     rng = np.random.default_rng(3)

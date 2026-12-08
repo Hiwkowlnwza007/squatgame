@@ -26,6 +26,8 @@ CALIB_S = 0.7            # กล้องสด: ต้องยืนนิ่
 CALIB_MIN_FRAMES = 8     # และต้องมีอย่างน้อยกี่เฟรม (กัน fps ต่ำมากจนเหลือไม่กี่เฟรม)
 CALIB_KEEP_FRAMES = CALIB_MIN_FRAMES + 2  # หน้าต่างตัวอย่างตัดตามเวลา (CALIB_S*1.5) แต่ไม่ตัดจนเหลือน้อยกว่านี้ (ไม่งั้นที่ fps ต่ำ ≤6 fps หน้าต่าง 1.05 วิ มี <8 เฟรม Calibrate ไม่มีวันผ่าน); ที่ ≥10 fps ไม่มีผล
 CALIB_MIN_FPS = 4.0      # fps ต่ำกว่านี้ Calibrate ไม่ผ่านและบอกสาเหตุ (กล้องช้าเกินไป) ค่าตั้งต้น
+CALIB_FPS_TOL = 0.95     # เกณฑ์จริง = CALIB_MIN_FPS*0.95 = 3.8 fps (เผื่อ timestamp jitter ไม่ให้ข้อความสลับที่ 4 fps พอดี)
+CALIB_FPS_DTS = 40       # fps ประมาณจากมัธยฐานของ dt ระหว่างเฟรมที่เห็นตัวล่าสุดกี่ค่า (ไม่ใช้ samples เพราะตัวกรองเฟรมกว้างลบเฟรมกลางได้)
 CALIB_STILL_M = 0.03     # ช่วงขยับสะโพกสูงสุดระหว่างเก็บค่าฐาน (เมตร)
 # (เกณฑ์ระยะเท้าตอน Calibrate ใช้ TH["stance_ratio_min"/"stance_ratio_max"] ตัวเดียวกับข้อ 11 — ไม่มีสองค่า)
 CALIB_KNEE_MIN_DEG = 130.0  # มุมเข่า "มัธยฐาน" ต่ำสุดตอน Calibrate กันเก็บค่าฐานจากท่าย่อครึ่ง (ย่อครึ่ง ~100-110°)
@@ -462,6 +464,8 @@ class Calibrator:
         self._unblk = 0.0                      # เวลาที่ "ไม่ถูกด่านระยะเท้าบล็อก" สะสม (ด่านเข่า/ผ่อนความนิ่งใช้แทนเวลาตั้งแต่เริ่ม); รีเซ็ตเมื่อบล็อกยาว
         self._stance_msg = ""                  # ข้อความระยะเท้าล่าสุดและเวลาที่เห็น (ไว้คงข้อความไม่ให้กะพริบ)
         self._stance_msg_t = -1e9
+        self._dts: list[float] = []            # dt ระหว่างเฟรมที่เห็นตัวติดกัน (ไม่รวมช่องว่าง) ล่าสุด CALIB_FPS_DTS ค่า ไว้ประมาณ fps
+        self._slow = False                     # กล้องช้าเกินไป (fps < เกณฑ์) → progress = 0
         self._last_t: float | None = None      # เวลาเฟรมก่อนหน้าที่ได้รับ (ตรวจช่องว่างภาพ; ใช้ samples[-1] ไม่ได้เพราะเฟรมที่โดนบล็อกถูกถอนออก)
         self._stance_since: float | None = None  # เวลาที่เริ่มบล็อกต่อเนื่องรอบนี้
         self._blk_n = 0                        # จำนวนเฟรมที่ถูกบล็อกต่อเนื่องรอบนี้ (รีเซ็ตนาฬิกาต้องครบทั้งเวลาและ ≥ CALIB_STANCE_WIN เฟรม)
@@ -477,6 +481,8 @@ class Calibrator:
         self._blk_n = 0
         self._unblk, self._stance_msg, self._stance_msg_t = 0.0, "", -1e9
         self._last_t = None
+        self._dts = []
+        self._slow = False
         self.stance_ratio = None
 
     @staticmethod
@@ -502,7 +508,7 @@ class Calibrator:
 
     @property
     def progress(self) -> float:
-        if len(self.samples) < 2:
+        if len(self.samples) < 2 or self._slow:
             return 0.0
         return min(1.0, (self.samples[-1].t - self.samples[0].t) / CALIB_S)
 
@@ -513,13 +519,20 @@ class Calibrator:
             self._stance_since = None
             self._blk_n = 0
             self._last_t = None
+            self._dts = []
+            self._slow = False
             self.message = "มองไม่เห็นตัวครบ ถอยให้เห็นทั้งตัว"
             return None
         dt = 0.0 if self._last_t is None else raw.t - self._last_t
         gap = dt > MAX_GAP_S
+        self._slow = False                           # ตั้งใหม่ทุกเฟรม (return ก่อนถึงด่านเช็ค fps จะไม่ค้างค่าเก่า)
+        if dt > 0 and not gap:
+            self._dts.append(dt)
+            del self._dts[:-CALIB_FPS_DTS]
         dt = 0.0 if gap else dt                       # ช่องว่างภาพไม่นับเป็นเวลารอ
         self._last_t = raw.t
         if gap:
+            self._dts = []
             self.samples.clear()                      # ภาพขาดช่วง → เริ่มเก็บใหม่ ไม่ต่อข้ามช่องว่าง (ratio เก่าก็ทิ้งด้วย)
             self._ratios = []
             self._stance_since = None
@@ -559,12 +572,12 @@ class Calibrator:
         self._unblk += dt
         if raw.t - self._stance_msg_t < CALIB_STANCE_MSG_HOLD_S:
             self.message = self._stance_msg           # คงข้อความระยะเท้าไว้อีกสักพัก ไม่กะพริบกลับเป็น "นิ่งไว้..."
-        if len(self.samples) >= 4:
-            span = self.samples[-1].t - self.samples[0].t
-            if span > 0 and (len(self.samples) - 1) / span < CALIB_MIN_FPS * 0.95:
-                # กล้องช้าเกินไปจะเก็บตัวอย่างพอไม่ได้ → ไม่ค้างที่ "นิ่งไว้..." เฉยๆ บอกสาเหตุ (ไม่ใช่ความผิดผู้เล่น)
-                self.message = "กล้องช้าเกินไป (ต่ำกว่า 4 เฟรม/วินาที) เฟรมน้อยเกินไปที่จะ Calibrate ลดความละเอียดกล้องหรือปิดโปรแกรมอื่น"
-                return None
+        self._slow = False
+        if len(self._dts) >= 6 and float(np.median(self._dts)) > 1.0 / (CALIB_MIN_FPS * CALIB_FPS_TOL):
+            # กล้องช้าเกินไป (fps มัธยฐานจากเวลาเฟรมจริง < ~4) จะเก็บตัวอย่างพอไม่ได้ → ไม่ค้าง "นิ่งไว้..." เฉยๆ บอกสาเหตุ (ไม่ใช่ความผิดผู้เล่น)
+            self._slow = True
+            self.message = "กล้องช้าเกินไป (ต่ำกว่า 4 เฟรม/วินาที) เฟรมน้อยเกินไปที่จะ Calibrate ลดความละเอียดกล้องหรือปิดโปรแกรมอื่น"
+            return None
         if len(self.samples) < CALIB_MIN_FRAMES or self.samples[-1].t - self.samples[0].t < CALIB_S * 0.95:
             return None
         # ต้องยืนเหยียดเข่า ไม่งั้นนิ่งในท่าย่อครึ่งก็ถูกเก็บเป็นค่าฐาน (นับรอบและทุกเกณฑ์จะผิดทั้งเซสชัน)
