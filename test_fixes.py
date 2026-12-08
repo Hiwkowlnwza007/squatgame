@@ -1263,26 +1263,11 @@ def main():
             c.add(r_)
             n_ += 1; slow_n += "กล้องช้า" in c.message
     ok &= check("jitter ±20% @4fps ตอนไม่จบ 40 วิ: ข้อความกล้องช้าไม่เกิน 10% ของเฟรม (วัดได้ ~6%)", slow_n <= 0.10 * n_, (slow_n, n_))
-    # รอบ 12 (ก): _dts ต้องถูกล้างเมื่อตัวหาย (None) / ช่องว่าง > MAX_GAP_S / reset()
-    def slow_cal():
-        c_ = sc.Calibrator("oblique")
-        for i in range(10):                                   # 3 fps ~10 เฟรม → มี dt ช้าสะสม
-            c_.add(wide_raw(i / 3, 0.18))
-        return c_
-    c = slow_cal()
-    ok &= check("(ตัวช่วย) กล้อง 3 fps 10 เฟรม มี _dts สะสม", len(c._dts) >= 6, len(c._dts))
-    c.add(None)
-    ok &= check("ล้าง _dts เมื่อตัวหาย (add(None))", c._dts == [], c._dts)
-    c = slow_cal()
-    c.add(wide_raw(10 / 3 + sc.MAX_GAP_S + 1.0, 0.18))       # ช่องว่างเกิน MAX_GAP_S
-    ok &= check("ล้าง _dts เมื่อมีช่องว่าง > MAX_GAP_S (และ dt ของช่องว่างไม่ถูกนับ)", c._dts == [], c._dts)
-    c = slow_cal()
-    c.reset()
-    ok &= check("ล้าง _dts และ _slow เมื่อ reset()", c._dts == [] and c._slow is False, (c._dts, c._slow))
-    # รอบ 12 (ข): ถดถอยบั๊กรอบ 10 (ข้อความกล้องช้าขึ้นผิดที่ 4-5 fps เพราะประมาณ fps จาก samples ที่ตัวกรองเฟรมกว้างลบเฟรมกลาง)
+    # รอบ 12/14 (ข): ถดถอย (ย้ายมาก่อนเทสต์ _dts รอบ 14 เพื่อไม่ให้ AttributeError บังเมื่อรันกับโค้ดเก่า)บั๊กรอบ 10 (ข้อความกล้องช้าขึ้นผิดที่ 4-5 fps เพราะประมาณ fps จาก samples ที่ตัวกรองเฟรมกว้างลบเฟรมกลาง)
     for fps_ in (4, 5):
         bad_n = tot_n = 0
-        for seed_ in range(40):
+        n_seed = 40 if fps_ == 4 else 100
+        for seed_ in range(n_seed):
             rng = np.random.default_rng(seed_)
             c = sc.Calibrator("oblique")
             for i in range(int(40 * fps_)):
@@ -1296,9 +1281,27 @@ def main():
                 bad_n += "กล้องช้า" in c.message
                 if done_:
                     break
-        # เกณฑ์: @4fps ≤1% ของเฟรม (โค้ดรอบ 10 ได้ 7.3%); @5fps ต้อง 0 เฟรม (โค้ดรอบ 10 ได้ 3/1812 = 0.2% ซึ่ง ≤1% จะจับไม่ได้)
+        # เกณฑ์: @4fps ≤1% ของเฟรม (โค้ดรอบ 10 ได้ 7.3%); @5fps ต้อง 0 เฟรม (โค้ดรอบ 10 ได้ ~0.2% ซึ่ง ≤1% จะจับไม่ได้)
         lim_ = 0.01 * tot_n if fps_ == 4 else 0
-        ok &= check(f"ratio 1.225 + noise σ0.1 + ข้อเท้าแกว่ง σ1.5 ซม. @{fps_}fps (40 seed): ข้อความกล้องช้า {'≤1% ของเฟรม' if fps_ == 4 else '0 เฟรม'} (วัดได้ {bad_n}/{tot_n})", bad_n <= lim_, (bad_n, tot_n))
+        ok &= check(f"ratio 1.225 + noise σ0.1 + ข้อเท้าแกว่ง σ1.5 ซม. @{fps_}fps ({n_seed} seed): ข้อความกล้องช้า {'≤1% ของเฟรม' if fps_ == 4 else '0 เฟรม'} (วัดได้ {bad_n}/{tot_n})", bad_n <= lim_, (bad_n, tot_n))
+    # รอบ 12 (ก): _dts ต้องถูกล้างเมื่อตัวหาย (None) / ช่องว่าง > MAX_GAP_S / reset()
+    def slow_cal():
+        c_ = sc.Calibrator("oblique")
+        for i in range(10):                                   # 3 fps ~10 เฟรม → มี dt ช้าสะสม
+            c_.add(wide_raw(i / 3, 0.18))
+        return c_
+    def dts_of(c_):
+        return getattr(c_, "_dts", None)                  # โค้ดเก่าไม่มี _dts → None (ล้มเป็น FAIL ไม่ใช่ AttributeError)
+    c = slow_cal()
+    ok &= check("(ตัวช่วย) กล้อง 3 fps 10 เฟรม มี _dts สะสม", dts_of(c) is not None and len(dts_of(c)) >= 6, dts_of(c))
+    c.add(None)
+    ok &= check("ล้าง _dts เมื่อตัวหาย (add(None))", dts_of(c) == [], dts_of(c))
+    c = slow_cal()
+    c.add(wide_raw(10 / 3 + sc.MAX_GAP_S + 1.0, 0.18))       # ช่องว่างเกิน MAX_GAP_S
+    ok &= check("ล้าง _dts เมื่อมีช่องว่าง > MAX_GAP_S (และ dt ของช่องว่างไม่ถูกนับ)", dts_of(c) == [], dts_of(c))
+    c = slow_cal()
+    c.reset()
+    ok &= check("ล้าง _dts และ _slow เมื่อ reset()", dts_of(c) == [] and getattr(c, "_slow", None) is False, (dts_of(c), getattr(c, "_slow", None)))
     # ข้อความไม่กะพริบ: ratio แกว่งรอบเกณฑ์ → ข้อความระยะเท้าคงอย่างน้อย CALIB_STANCE_MSG_HOLD_S หลังบล็อกครั้งล่าสุด
     c = sc.Calibrator("oblique")
     rng = np.random.default_rng(3)
