@@ -36,6 +36,7 @@ CALIB_RELAX_MAX = 3.0      # ผ่อนได้สูงสุดกี่เ
 CALIB_STANCE_BLOCK_RESET_S = 1.0  # บล็อกต่อเนื่องนานเท่านี้ถึงถือว่า "ต้องแก้ท่า" → รีเซ็ตนาฬิกา "เวลาที่ไม่ถูกบล็อกสะสม" (_unblk) ของด่านเข่า/ผ่อนนิ่ง
                                   # (ล้างตัวอย่างทุกครั้งที่บล็อก ไม่ว่าสั้นหรือยาว; บล็อกสั้นไม่รีเซ็ตนาฬิกา) ค่าตั้งต้น
 CALIB_STANCE_MSG_HOLD_S = 1.0     # ข้อความระยะเท้าคงอยู่อย่างน้อยเท่านี้หลังบล็อกครั้งล่าสุด (กันข้อความกะพริบตอนมัธยฐานแกว่งรอบเกณฑ์)
+CALIB_STANCE_FRAME_MARGIN = 0.15  # ก่อนสร้าง baseline ทิ้งเฟรมใน samples ที่ ratio เกิน stance_ratio_max/min เกินค่านี้ (ท่ากางวูบสั้นๆ ที่มัธยฐานยังไม่ข้ามเกณฑ์) ค่าตั้งต้น
 CALIB_STANCE_WIN = 15    # ด่านระยะเท้าตอน Calibrate: ตัดสินจากมัธยฐาน ratio ของกี่ "เฟรม" ล่าสุด (เฟรมกระตุกเฟรมเดียวไม่ทำให้ค้าง)
                          # ด่านนี้ "บล็อกจนกว่าจะผ่าน" ไม่มีทางออกตามเวลา (ท่ากว้างเป็น baseline ทำให้ข้อ 5/11 ผิดทั้งเซ็ต)
 CALIB_FEET_WAIT_S = 6.0  # ไม่เห็นเท้า (ส้น/ปลายเท้า) นานเท่านี้ ยอม Calibrate ต่อแบบไม่มีแกน fwd (ข้อ 1, 6, ลำตัวโน้มจะวัดไม่ได้)
@@ -456,12 +457,12 @@ class Calibrator:
         self.message = "ยืนนิ่งในท่าเตรียมสควอช"
         self.baseline: Baseline | None = None
         self._nofeet_since: float | None = None
-        self._t0: float | None = None          # เวลาที่เริ่มรอ Calibrate (ไว้ผ่อนเกณฑ์นิ่งเมื่อรอนาน)
         self._unblk = 0.0                      # เวลาที่ "ไม่ถูกด่านระยะเท้าบล็อก" สะสม (ด่านเข่า/ผ่อนความนิ่งใช้แทนเวลาตั้งแต่เริ่ม); รีเซ็ตเมื่อบล็อกยาว
         self._stance_msg = ""                  # ข้อความระยะเท้าล่าสุดและเวลาที่เห็น (ไว้คงข้อความไม่ให้กะพริบ)
         self._stance_msg_t = -1e9
         self._last_t: float | None = None      # เวลาเฟรมก่อนหน้าที่ได้รับ (ตรวจช่องว่างภาพ; ใช้ samples[-1] ไม่ได้เพราะเฟรมที่โดนบล็อกถูกถอนออก)
         self._stance_since: float | None = None  # เวลาที่เริ่มบล็อกต่อเนื่องรอบนี้
+        self._blk_n = 0                        # จำนวนเฟรมที่ถูกบล็อกต่อเนื่องรอบนี้ (รีเซ็ตนาฬิกาต้องครบทั้งเวลาและ ≥ CALIB_STANCE_WIN เฟรม)
         self.stance_ratio: float | None = None  # มัธยฐาน ratio ระยะเท้า ตอน Calibrate สำเร็จ (ส่งใน event calibrated)
         self._ratios: list[float] = []         # ratio ระยะเท้า÷ไหล่ ของเฟรมล่าสุด (หน้าต่างเลื่อน)
 
@@ -469,9 +470,9 @@ class Calibrator:
         self.samples.clear()
         self.baseline = None
         self._nofeet_since = None
-        self._t0 = None
         self._ratios = []
         self._stance_since = None
+        self._blk_n = 0
         self._unblk, self._stance_msg, self._stance_msg_t = 0.0, "", -1e9
         self._last_t = None
         self.stance_ratio = None
@@ -489,7 +490,9 @@ class Calibrator:
         """ติดด่านระยะเท้า: ล้างตัวอย่าง; ถ้าบล็อกต่อเนื่องเกิน CALIB_STANCE_BLOCK_RESET_S → รีเซ็ตนาฬิกา _unblk"""
         if self._stance_since is None:
             self._stance_since = t
-        if t - self._stance_since >= CALIB_STANCE_BLOCK_RESET_S:
+        self._blk_n += 1
+        # ต้องบล็อกนานพอทั้งเป็นวินาทีและเป็นจำนวนเฟรม (หน้าต่างตัดสินนับเป็นเฟรม: ที่ fps ต่ำ noise สั้นๆ ไม่ควรถูกนับเป็น "ต้องแก้ท่า")
+        if t - self._stance_since >= CALIB_STANCE_BLOCK_RESET_S and self._blk_n >= CALIB_STANCE_WIN:
             self._unblk = 0.0
         self.samples.clear()
         self.message, self._stance_msg, self._stance_msg_t = msg, msg, t
@@ -506,6 +509,7 @@ class Calibrator:
             self.samples.clear()
             self._ratios = []
             self._stance_since = None
+            self._blk_n = 0
             self._last_t = None
             self.message = "มองไม่เห็นตัวครบ ถอยให้เห็นทั้งตัว"
             return None
@@ -517,14 +521,13 @@ class Calibrator:
             self.samples.clear()                      # ภาพขาดช่วง → เริ่มเก็บใหม่ ไม่ต่อข้ามช่องว่าง (ratio เก่าก็ทิ้งด้วย)
             self._ratios = []
             self._stance_since = None
+            self._blk_n = 0
         # (core_visible ข้างบนตรวจแล้วว่าไหล่/ข้อเท้าทั้งสองข้างเห็นพอ — เกณฑ์เดียวกับข้อ 11)
         sh = np.linalg.norm(raw.W[R_SH] - raw.W[L_SH])
         ank = np.linalg.norm(raw.W[R_ANK] - raw.W[L_ANK])
         ratio = ank / max(sh, 1e-6)
         self._ratios.append(float(ratio))             # เก็บไว้ตัดสินด้วยมัธยฐานทีหลัง (ไม่ตัดสินจากเฟรมเดียว)
         del self._ratios[:-CALIB_STANCE_WIN]
-        if self._t0 is None:
-            self._t0 = raw.t
         # ต้องเห็นเท้า ไม่งั้นแกน fwd หาไม่ได้ → ข้อ 1, 6, ลำตัวโน้ม ถูกปิดทั้งเซสชันโดยผู้เล่นไม่รู้
         feet_ok = bool(np.all(raw.vis[[L_HEEL, R_HEEL, L_TOE, R_TOE]] >= VIS_MIN))
         if feet_ok:
@@ -535,6 +538,7 @@ class Calibrator:
             if raw.t - self._nofeet_since < CALIB_FEET_WAIT_S:
                 self.samples.clear()
                 self._stance_since = None
+                self._blk_n = 0
                 self.message = "มองไม่เห็นเท้า ถอยหลังหรือปรับกล้องให้เห็นถึงปลายเท้า"
                 return None
         self.samples.append(raw)
@@ -549,6 +553,7 @@ class Calibrator:
         if stance_msg:
             return self._stance_block(raw.t, stance_msg)
         self._stance_since = None
+        self._blk_n = 0
         self._unblk += dt
         if raw.t - self._stance_msg_t < CALIB_STANCE_MSG_HOLD_S:
             self.message = self._stance_msg           # คงข้อความระยะเท้าไว้อีกสักพัก ไม่กะพริบกลับเป็น "นิ่งไว้..."
@@ -572,8 +577,17 @@ class Calibrator:
             self.message = "ยืนนิ่งกว่านี้อีกนิด"
             return None
         # ตรวจซ้ำจากตัวอย่างที่จะใช้ทำ baseline เอง (กัน Calibrate จบระหว่างที่กำลังกางเท้า) และรายงาน stance_ratio จากชุดนี้
-        samp_ratio = float(np.median([np.linalg.norm(x.W[R_ANK] - x.W[L_ANK]) / max(np.linalg.norm(x.W[R_SH] - x.W[L_SH]), 1e-6)
-                                      for x in self.samples]))
+        # ทิ้งเฟรมท่ากว้าง/ชิดผิดปกติรายเฟรมออกก่อน (ท่ากางวูบสั้นๆ ที่มัธยฐานหน้าต่างยังไม่ข้ามเกณฑ์ จะทำ knee_ratio ฐานเพี้ยนเพราะ make_baseline ใช้ mean)
+        # ถ้าเหลือไม่พอ (จำนวน/ช่วงเวลา) = ยังไม่ผ่าน เก็บต่อ ไม่ใช่ error
+        def _fr(x):
+            return float(np.linalg.norm(x.W[R_ANK] - x.W[L_ANK]) / max(np.linalg.norm(x.W[R_SH] - x.W[L_SH]), 1e-6))
+        kept = [x for x in self.samples
+                if TH["stance_ratio_min"] - CALIB_STANCE_FRAME_MARGIN <= _fr(x) <= TH["stance_ratio_max"] + CALIB_STANCE_FRAME_MARGIN]
+        if len(kept) < len(self.samples):
+            self.samples = kept
+            if len(kept) < CALIB_MIN_FRAMES or kept[-1].t - kept[0].t < CALIB_S * 0.95:
+                return None
+        samp_ratio = float(np.median([_fr(x) for x in self.samples]))
         stance_msg = self._stance_check(samp_ratio)
         if stance_msg:
             return self._stance_block(raw.t, stance_msg)

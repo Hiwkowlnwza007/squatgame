@@ -1088,7 +1088,7 @@ def main():
         summ = [e for e in app.out.log if e["type"] == "summary"][0]
         ok &= check("summary.dropped_frames เป็น None เมื่อแหล่งภาพไม่มีตัวนับ", "dropped_frames" in summ and summ["dropped_frames"] is None, summ)
 
-    # 25) รอบ 7: hysteresis + บล็อกสั้นไม่ล้าง/ไม่รีเซ็ตนาฬิกา
+    # 25) รอบ 7-9: ด่านระยะเท้าแบบมัธยฐาน (ไม่มี hysteresis), บล็อกสั้นไม่รีเซ็ตนาฬิกา, ตัวอย่างท่ากว้างไม่ปน baseline
     def noisy_stance(mean, seed, sway=0.0075, T=15, sig=0.1):
         rng = np.random.default_rng(seed)
         c = sc.Calibrator("oblique")
@@ -1103,7 +1103,7 @@ def main():
         times = [noisy_stance(1.225, sd_, sway)[0] for sd_ in range(8)]
         ok &= check(f"ratio จริง 1.225 + noise σ0.1 + ข้อเท้าแกว่ง σ{sway * 100:.2f} ซม. (8 seed) → ผ่านภายใน 15 วิ ทุก seed",
                     all(t_ is not None for t_ in times), times)
-    # ratio สลับ 1.2/1.3 ทุก 3 วิ (เริ่มที่ 1.3): ออกแบบไว้ว่าบล็อกช่วง 1.3 แล้วคลายเมื่อมัธยฐานกลับ ≤1.20 → ผ่านภายใน ~8 วิ และ baseline ไม่ใช่ท่ากว้าง
+    # ratio สลับ 1.2/1.3 ทุก 3 วิ (เริ่มที่ 1.3): บล็อกช่วง 1.3 แล้วผ่านเมื่อมัธยฐานกลับต่ำกว่า 1.25 (ไม่มี hysteresis) → ผ่านภายใน ~8 วิ และ baseline ไม่ใช่ท่ากว้าง
     c = sc.Calibrator("oblique")
     rng = np.random.default_rng(0)
     done = None
@@ -1116,63 +1116,94 @@ def main():
             break
     ok &= check("ratio สลับ 1.3/1.2 ทุก 3 วิ → ผ่านภายใน 8 วิ และ stance_ratio ที่รายงาน ≤1.25",
                 done is not None and done <= 8 and c.stance_ratio <= 1.25, (done, c.stance_ratio))
-    # รอบ 8: ล้างตัวอย่างทุกครั้งที่บล็อก (สั้นหรือยาว) → baseline ไม่ปนท่ากว้าง; นาฬิกา _unblk รีเซ็ตเฉพาะบล็อกยาว
+    # รอบ 8-9: baseline ต้องไม่ปนเฟรมท่ากว้าง
+    # ช่วงก่อนกางต้อง "ไม่นิ่ง" (ข้อเท้าแกว่งแกน z ±5 ซม. 3 วิ) เพื่อให้ Calibrate ยังไม่จบก่อนท่ากว้างมา;
+    # ไม่งั้นเทสต์ผ่านเพราะ Calibrate จบที่เฟรม 20 ก่อนกาง (ไม่ได้ตรวจอะไร)
     def knee_ratio_of(frames):
         res, _, c = run_cal(frames)
         return res, c
+    def wide_cases(fps, burst_n, half_wide):
+        """ไม่นิ่ง 3 วิ (ratio 0.9) → กาง burst_n เฟรม → ยืนนิ่ง 0.9 อีก 5 วิ; คืนลิสต์เฟรม"""
+        fr, k = [], 0
+        for i in range(int(3 * fps)):
+            r = wide_raw(k / fps, 0.18)
+            dz = 0.05 if (i // max(1, fps // 10)) % 2 else -0.05
+            r.W[sc.L_ANK][2] += dz
+            r.W[sc.R_ANK][2] += dz
+            fr.append(r); k += 1
+        for i in range(burst_n):
+            fr.append(wide_raw(k / fps, half_wide)); k += 1
+        for i in range(int(5 * fps)):
+            fr.append(wide_raw(k / fps, 0.18)); k += 1
+        return fr
+    def n_wide_in(c):
+        return sum(float(np.linalg.norm(x.W[sc.L_ANK] - x.W[sc.R_ANK]) / np.linalg.norm(x.W[sc.L_SH] - x.W[sc.R_SH])) > 1.0 for x in c.samples)
     clean, c_clean = knee_ratio_of([wide_raw(i / 30, 0.18) for i in range(90)])
     k_clean = c_clean.baseline.feat["knee_ratio"]
-    for secs in (0.3, 0.6, 2.0):
-        n = int(secs * 30)
-        fr = [wide_raw(i / 30, 0.18) for i in range(20)] + [wide_raw((20 + i) / 30, 0.28) for i in range(n)]
-        fr += [wide_raw((20 + n + i) / 30, 0.18) for i in range(120)]
-        res, c = knee_ratio_of(fr)
+    ok &= check("(ตัวช่วยเทสต์) ช่วงก่อนกางที่ไม่นิ่ง 3 วิ ทำให้ Calibrate ยังไม่จบก่อนท่ากว้าง",
+                run_cal(wide_cases(30, 0, 0.28)[:90])[0] is None)
+    for fps, secs, half, label in ((30, 0.3, 0.28, "1.4"), (30, 0.6, 0.28, "1.4"), (30, 2.0, 0.28, "1.4"),
+                                   (30, 0.3, 0.32, "1.6"), (30, 0.6, 0.32, "1.6"), (30, 2.0, 0.32, "1.6"),
+                                   (30, 0.1, 0.32, "1.6"), (30, 0.2, 0.32, "1.6"), (10, 0.3, 0.32, "1.6"), (10, 0.5, 0.32, "1.6")):
+        res, c = knee_ratio_of(wide_cases(fps, max(1, int(round(secs * fps))), half))
         k = c.baseline.feat["knee_ratio"] if res is not None else None
-        ok &= check(f"ยืน 0.9 → กว้าง 1.4 {secs} วิ → แก้เป็น 0.9: baseline ไม่ปนท่ากว้าง (knee_ratio ฐาน {k_clean:.2f} ไม่ใช่ท่ากว้าง)",
-                    res is not None and abs(k - k_clean) < 0.02, (k, k_clean))
-        ok &= check(f"  stance_ratio ที่รายงาน ≈ 0.9 (กว้าง {secs} วิ)", abs(c.stance_ratio - 0.9) < 0.03, c.stance_ratio)
-    # (ง) ยืน 0.9 แล้วกาง 1.6 ช่วง 0.3 วิ ต่อด้วยยืน 0.9 → ไม่จบ Calibrate ด้วยตัวอย่างท่ากว้างปน
-    fr = [wide_raw(i / 30, 0.18) for i in range(40)] + [wide_raw((40 + i) / 30, 0.32) for i in range(9)] + [wide_raw((49 + i) / 30, 0.18) for i in range(60)]
-    res, c = knee_ratio_of(fr)
-    ratios_in = [float(np.linalg.norm(x.W[sc.L_ANK] - x.W[sc.R_ANK]) / np.linalg.norm(x.W[sc.L_SH] - x.W[sc.R_SH])) for x in c.samples]
-    ok &= check("ยืน 0.9 → กาง 1.6 นาน 0.3 วิ → กลับ 0.9: ตัวอย่างใน baseline ไม่มีท่ากว้าง", res is not None and max(ratios_in) < 1.0, max(ratios_in) if ratios_in else None)
+        ok &= check(f"ไม่นิ่ง 3 วิ → กาง {label} {secs} วิ @{fps}fps → ยืน 0.9: ไม่มีเฟรมกว้าง (ratio>1.0) ใน samples ของ baseline",
+                    res is not None and n_wide_in(c) == 0, (res is not None, n_wide_in(c)))
+        ok &= check(f"  knee_ratio ฐาน ≈ {k_clean:.3f} (ค่าเผื่อ ≤0.02) และ stance_ratio ≈ 0.9",
+                    res is not None and abs(k - k_clean) <= 0.02 and abs(c.stance_ratio - 0.9) < 0.03, (k, k_clean, c.stance_ratio))
     # (ข) กว้าง 0.5 วิ → แก้เท้า แต่เข่างอ ~113° → ต้องไม่ผ่านก่อน ~10 วิ
     fr = [wide_raw(i / 30, 0.28) for i in range(15)] + [bent(wide_raw((15 + i) / 30, 0.18)) for i in range(30 * 9)]
     res, c = knee_ratio_of(fr)
     ok &= check("กว้าง 0.5 วิ → แก้เท้าแต่เข่างอ ~113° → ไม่ผ่านใน 9 วิ (ด่านเข่ายังไม่หมดเวลา)", res is None, c.message)
-    # นาฬิกา: บล็อกสั้นไม่รีเซ็ต _unblk, บล็อกยาวรีเซ็ต
-    c = sc.Calibrator("oblique")
-    for i in range(60):
-        c.add(wide_raw(i / 30, 0.18))
-    t_before = c._unblk
-    for i in range(60, 69):                                  # กว้าง 0.3 วิ
-        c.add(wide_raw(i / 30, 0.28))
-    ok &= check("บล็อกสั้น (<1 วิ): ล้างตัวอย่าง แต่ _unblk ไม่ถูกรีเซ็ต", len(c.samples) == 0 and c._unblk >= t_before - 0.01 and c._unblk > 1.0, (len(c.samples), c._unblk, t_before))
-    c = sc.Calibrator("oblique")
-    for i in range(60):
-        c.add(wide_raw(i / 30, 0.18))
-    for i in range(60, 60 + 90):                              # กว้าง 3 วิ
-        c.add(wide_raw(i / 30, 0.28))
-    ok &= check("บล็อกต่อเนื่องเกิน 1 วิ: _unblk ถูกรีเซ็ตเป็น 0 และล้างตัวอย่าง", c._unblk == 0.0 and len(c.samples) == 0, (c._unblk, len(c.samples)))
-    # (ค) ratio 1.225 + noise σ0.1 + ข้อเท้าแกว่งสองข้าง 3 แกน σ1.5 ซม. 12 seed → ผ่านภายใน 20 วิ ทุก seed
-    def noisy3(seed, T=40):
+    # นาฬิกา: บล็อกสั้นไม่รีเซ็ต _unblk, บล็อกยาวรีเซ็ต (ช่วงก่อนบล็อกไม่นิ่ง → Calibrate ยังไม่จบ จึงเป็นเทสต์ของ Calibrator ที่ยังทำงานอยู่)
+    def unsteady_then(fps, blocked_n, half=0.28):
+        c = sc.Calibrator("oblique")
+        k = 0
+        for i in range(int(3 * fps)):
+            r = wide_raw(k / fps, 0.18)
+            dz = 0.05 if (i // max(1, fps // 10)) % 2 else -0.05
+            r.W[sc.L_ANK][2] += dz; r.W[sc.R_ANK][2] += dz
+            assert c.add(r) is None
+            k += 1
+        t_before = c._unblk
+        for i in range(blocked_n):
+            c.add(wide_raw(k / fps, half)); k += 1
+        return c, t_before
+    c, t_before = unsteady_then(30, 9)                      # กว้าง 0.3 วิ
+    ok &= check("บล็อกสั้น (0.3 วิ): ล้างตัวอย่าง แต่ _unblk ไม่ถูกรีเซ็ต", len(c.samples) == 0 and c._unblk >= t_before - 0.01 and c._unblk > 1.0, (len(c.samples), c._unblk, t_before))
+    c, _ = unsteady_then(30, 90)                            # กว้าง 3 วิ
+    ok &= check("บล็อกต่อเนื่องเกิน 1 วิ (และ ≥15 เฟรมบล็อก): _unblk ถูกรีเซ็ตเป็น 0 และล้างตัวอย่าง", c._unblk == 0.0 and len(c.samples) == 0, (c._unblk, len(c.samples)))
+    c, _ = unsteady_then(10, 14)                            # @10fps 1.4 วิ แต่บล็อกจริงแค่ ~7 เฟรมหลังมัธยฐานข้าม (ยัง < 15 เฟรม)
+    ok &= check("@10fps บล็อกเกิน 1 วิ แต่ยังไม่ถึง CALIB_STANCE_WIN เฟรมบล็อก: ไม่รีเซ็ต _unblk", c._unblk > 1.0, c._unblk)
+    c, _ = unsteady_then(10, 40)                            # @10fps 4 วิ = 40 เฟรม
+    ok &= check("@10fps บล็อกยาว (≥15 เฟรมและ ≥1 วิ): รีเซ็ต _unblk", c._unblk == 0.0, c._unblk)
+    # (ค) ratio 1.225 + noise σ0.1 + ข้อเท้าแกว่งสองข้าง 3 แกน σ1.5 ซม. 40 seed × (30/15/10 fps) → ผ่านทุก seed ภายใน 25 วิ
+    # (วัดรอบ 9: ช้าสุด 20.6 วิ@30fps, 23.8@15fps, 18.9@10fps; ก่อนแก้ @10fps ช้าสุด 30.7 วิ เพราะนาฬิกาถูกรีเซ็ตด้วยบล็อกสั้นๆ ตามเวลา)
+    def noisy3(seed, fps, T=40):
         rng = np.random.default_rng(seed)
         c = sc.Calibrator("oblique")
-        for i in range(T * 30):
-            r = standing_raw(i / 30)
+        for i in range(int(T * fps)):
+            r = standing_raw(i / fps)
             h = max(0.2, 1.225 + rng.normal(0, 0.1)) * 0.4 / 2
             r.W[sc.L_ANK][0], r.W[sc.R_ANK][0] = h, -h
             for a_ in (sc.L_ANK, sc.R_ANK):
                 r.W[a_] += rng.normal(0, 0.015, 3)
             if c.add(r) is not None:
-                return i / 30
+                return i / fps
         return None
-    times = [noisy3(sd_) for sd_ in range(12)]
-    ok &= check("ratio จริง 1.225 + noise σ0.1 + ข้อเท้าแกว่งสองข้าง 3 แกน σ1.5 ซม. (12 seed) → ผ่านภายใน 20 วิ ทุก seed",
-                all(t_ is not None and t_ <= 20 for t_ in times), times)
+    for fps_ in (30, 15, 10):
+        times = [noisy3(sd_, fps_) for sd_ in range(40)]
+        ok &= check(f"ratio จริง 1.225 + noise σ0.1 + ข้อเท้าแกว่งสองข้าง 3 แกน σ1.5 ซม. (40 seed @{fps_}fps) → ผ่านทุก seed ภายใน 25 วิ (ช้าสุด {max([t_ for t_ in times if t_ is not None] or [0]):.1f})",
+                    all(t_ is not None and t_ <= 25 for t_ in times), times)
     # ratio 1.4 คงที่ 120 วิ → ไม่ผ่านตลอด (ไม่มีทางออกตามเวลา)
     res, msgs, c = run_cal([wide_raw(i / 30, 0.28) for i in range(120 * 30)])
     ok &= check("ratio 1.4 คงที่ 120 วิ → ไม่ผ่านตลอด", res is None, c.message)
+    for fps_ in (15, 10):
+        res, msgs, c = run_cal([wide_raw(i / fps_, 0.28) for i in range(120 * fps_)])
+        ok &= check(f"ratio 1.4 คงที่ 120 วิ @{fps_}fps → ไม่ผ่านตลอด", res is None, c.message)
+    for fps_ in (15, 10):
+        res, msgs, c = run_cal([wide_raw(i / fps_, 0.28) for i in range(fps_ // 2)] + [bent(wide_raw((fps_ // 2 + i) / fps_, 0.18)) for i in range(fps_ * 9)])
+        ok &= check(f"กว้าง 0.5 วิ → แก้เท้าแต่เข่างอ ~113° @{fps_}fps → ไม่ผ่านใน 9 วิ", res is None, c.message)
     # ข้อความไม่กะพริบ: ratio แกว่งรอบเกณฑ์ → ข้อความระยะเท้าคงอย่างน้อย CALIB_STANCE_MSG_HOLD_S หลังบล็อกครั้งล่าสุด
     c = sc.Calibrator("oblique")
     rng = np.random.default_rng(3)
