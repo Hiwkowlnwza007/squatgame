@@ -11,7 +11,7 @@ Branch: `mediapipe` · ตัวตรวจท่า "ส่ง event ให้
 5. เหลือมุมกล้องเดียวคือ `oblique` (กล้องเฉียง 30-45°) — `--mode front` / `front_side` ถูกเอาออกแล้ว
 6. แก้บั๊ก: event `rep` หายถ้าเกมเปิด Python แล้วอ่าน stdout (เครื่องภาษาไทย) — ตอนนี้ UDP ส่งก่อนเสมอ
 7. **(แนะนำ) เกมคุมเทิร์น/ดาเมจเอง → รันด้วย `--no-turns`**: Python แค่จับท่าแล้วส่ง `rep` ทุกครั้งที่ผู้เล่นสควอชจบ (ไม่มี `turn_end`/สถานะ TURN_END ไม่ข้ามเทิร์นเอง) เกมจับคู่กับตาบอส บันทึกผลเอง แล้วตอนจบเกมอ่าน `clips/index.json` โชว์คลิป
-8. **event ใหม่ `calib_status`** (ระหว่าง Calibrate: `message` ไทยบอกผู้เล่นว่าต้องทำอะไร + `progress`) และ **`rep_rejected` reason `interrupted`** (ย่อแล้วแต่ถูกพัก/มองไม่เห็นตัว/กล้องหลุดกลางรอบ — ปิดท้าย `rep_start`); โปรแกรม**ลบ `rep*.mp4` เก่า**ตอนเปิด; `summary` ไม่มี NaN แล้ว
+8. **event ใหม่ `calib_status`** (ระหว่าง Calibrate: `message` ไทยบอกผู้เล่นว่าต้องทำอะไร + `progress`) และ **`rep_rejected` reason `interrupted`** (ย่อแล้วแต่ถูกพัก/มองไม่เห็นตัว/กล้องหลุดกลางรอบ — ปิดท้าย `rep_start`); โปรแกรม**ลบ `rep*.mp4` เก่า**ตอนเปิด; `summary` ไม่มี NaN แล้ว **หมายเหตุ Unity (รอบ 12):** (ก) `calib_status.progress` อาจเป็น 0 นานๆ พร้อมข้อความ "กล้องช้าเกินไป…" (ยาวราว 100 ตัวอักษร อาจถูกตัดใน UI → ตรวจว่า label ไม่ตัดข้อความ); (ข) Lobby (`LobbyMenu.cs:80-81` → `SquatHandPointer.cs:100-107`) ส่ง `pause` ภายใน ~0.25 วิถ้าไม่มี pointer ตอน PREP/CALIBRATE และตั้งแต่รอบ 6 Python รับ `pause` ในสถานะนี้ → Calibrate ใน Lobby ถูกพักทันที (ไม่ค้าง; Battle ส่ง recalibrate ตอนเริ่มจึงกลับ PREP) แนะนำให้ Lobby ไม่ส่ง `pause` ตอน Python อยู่ PREP/CALIBRATE หรือใช้ `--external-menu`
 9. คลิปรีวิวสั้นลง (ช่วงจริงไม่เกิน 4 วิ → คลิปราว 4–10 วิ); ถ้ารัน `--clip-style skeleton` จะไม่มีภาพผู้เล่นเลย (วาดโครงกระดูก+หัว/คอบนพื้นเรียบ)
 รายละเอียด: `PROTOCOL.md`
 
@@ -23,7 +23,7 @@ Branch: `mediapipe` · ตัวตรวจท่า "ส่ง event ให้
 ## event ที่ต้องใช้
 | event | ความหมาย | เกมทำอะไร |
 |---|---|---|
-| `calib_status` | ระหว่าง Calibrate: `message` ไทย (บอกผู้เล่นว่าต้องทำอะไร เช่น "ยืนตรงก่อน เหยียดเข่าให้สุด") + `progress` 0–1 | โชว์ข้อความ |
+| `calib_status` | ระหว่าง Calibrate: `message` ไทย (บอกผู้เล่นว่าต้องทำอะไร เช่น "ยืนตรงก่อน เหยียดเข่าให้สุด") + `progress` 0–1 | โชว์ข้อความ **หมายเหตุ Unity (รอบ 12):** (ก) `calib_status.progress` อาจเป็น 0 นานๆ พร้อมข้อความ "กล้องช้าเกินไป…" (ยาวราว 100 ตัวอักษร อาจถูกตัดใน UI → ตรวจว่า label ไม่ตัดข้อความ); (ข) Lobby (`LobbyMenu.cs:80-81` → `SquatHandPointer.cs:100-107`) ส่ง `pause` ภายใน ~0.25 วิถ้าไม่มี pointer ตอน PREP/CALIBRATE และตั้งแต่รอบ 6 Python รับ `pause` ในสถานะนี้ → Calibrate ใน Lobby ถูกพักทันที (ไม่ค้าง; Battle ส่ง recalibrate ตอนเริ่มจึงกลับ PREP) แนะนำให้ Lobby ไม่ส่ง `pause` ตอน Python อยู่ PREP/CALIBRATE หรือใช้ `--external-menu` |
 | `position_hint` | คำแนะนำตำแหน่งยืน (ชิดขอบ/ไกล/เท้าไม่ชัด) · `code`, `message` | โชว์ `message` ที่ขอบจอจนได้ `code: null` · **ไม่หยุดเกม ไม่หักเลือด** |
 | `rep_rejected` | ย่อแล้วแต่รอบนี้ไม่นับ · `reason`, `message` | โชว์ `message` ไม่หักเลือด |
 | `rep` | จบ 1 ครั้ง · `correct` true/false · `quality` PERFECT/GOOD/BAD · `damage` 1.0/0.5/0 · `annotations` (ผิดอะไร) | ตัดสินการโจมตี/ป้องกัน |

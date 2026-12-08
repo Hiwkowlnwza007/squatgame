@@ -1263,6 +1263,42 @@ def main():
             c.add(r_)
             n_ += 1; slow_n += "กล้องช้า" in c.message
     ok &= check("jitter ±20% @4fps ตอนไม่จบ 40 วิ: ข้อความกล้องช้าไม่เกิน 10% ของเฟรม (วัดได้ ~6%)", slow_n <= 0.10 * n_, (slow_n, n_))
+    # รอบ 12 (ก): _dts ต้องถูกล้างเมื่อตัวหาย (None) / ช่องว่าง > MAX_GAP_S / reset()
+    def slow_cal():
+        c_ = sc.Calibrator("oblique")
+        for i in range(10):                                   # 3 fps ~10 เฟรม → มี dt ช้าสะสม
+            c_.add(wide_raw(i / 3, 0.18))
+        return c_
+    c = slow_cal()
+    ok &= check("(ตัวช่วย) กล้อง 3 fps 10 เฟรม มี _dts สะสม", len(c._dts) >= 6, len(c._dts))
+    c.add(None)
+    ok &= check("ล้าง _dts เมื่อตัวหาย (add(None))", c._dts == [], c._dts)
+    c = slow_cal()
+    c.add(wide_raw(10 / 3 + sc.MAX_GAP_S + 1.0, 0.18))       # ช่องว่างเกิน MAX_GAP_S
+    ok &= check("ล้าง _dts เมื่อมีช่องว่าง > MAX_GAP_S (และ dt ของช่องว่างไม่ถูกนับ)", c._dts == [], c._dts)
+    c = slow_cal()
+    c.reset()
+    ok &= check("ล้าง _dts และ _slow เมื่อ reset()", c._dts == [] and c._slow is False, (c._dts, c._slow))
+    # รอบ 12 (ข): ถดถอยบั๊กรอบ 10 (ข้อความกล้องช้าขึ้นผิดที่ 4-5 fps เพราะประมาณ fps จาก samples ที่ตัวกรองเฟรมกว้างลบเฟรมกลาง)
+    for fps_ in (4, 5):
+        bad_n = tot_n = 0
+        for seed_ in range(40):
+            rng = np.random.default_rng(seed_)
+            c = sc.Calibrator("oblique")
+            for i in range(int(40 * fps_)):
+                r_ = standing_raw(i / fps_)
+                h_ = max(0.2, 1.225 + rng.normal(0, 0.1)) * 0.4 / 2
+                r_.W[sc.L_ANK][0], r_.W[sc.R_ANK][0] = h_, -h_
+                for a_ in (sc.L_ANK, sc.R_ANK):
+                    r_.W[a_] += rng.normal(0, 0.015, 3)
+                done_ = c.add(r_) is not None
+                tot_n += 1
+                bad_n += "กล้องช้า" in c.message
+                if done_:
+                    break
+        # เกณฑ์: @4fps ≤1% ของเฟรม (โค้ดรอบ 10 ได้ 7.3%); @5fps ต้อง 0 เฟรม (โค้ดรอบ 10 ได้ 3/1812 = 0.2% ซึ่ง ≤1% จะจับไม่ได้)
+        lim_ = 0.01 * tot_n if fps_ == 4 else 0
+        ok &= check(f"ratio 1.225 + noise σ0.1 + ข้อเท้าแกว่ง σ1.5 ซม. @{fps_}fps (40 seed): ข้อความกล้องช้า {'≤1% ของเฟรม' if fps_ == 4 else '0 เฟรม'} (วัดได้ {bad_n}/{tot_n})", bad_n <= lim_, (bad_n, tot_n))
     # ข้อความไม่กะพริบ: ratio แกว่งรอบเกณฑ์ → ข้อความระยะเท้าคงอย่างน้อย CALIB_STANCE_MSG_HOLD_S หลังบล็อกครั้งล่าสุด
     c = sc.Calibrator("oblique")
     rng = np.random.default_rng(3)
