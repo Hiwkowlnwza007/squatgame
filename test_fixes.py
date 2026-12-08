@@ -1116,18 +1116,76 @@ def main():
             break
     ok &= check("ratio สลับ 1.3/1.2 ทุก 3 วิ → ผ่านภายใน 8 วิ และ stance_ratio ที่รายงาน ≤1.25",
                 done is not None and done <= 8 and c.stance_ratio <= 1.25, (done, c.stance_ratio))
-    # บล็อกสั้น (<1 วิ) ไม่รีเซ็ตนาฬิกาเข่า/นิ่ง และไม่ล้างตัวอย่าง; บล็อกต่อเนื่อง ≥1 วิ รีเซ็ต
+    # รอบ 8: ล้างตัวอย่างทุกครั้งที่บล็อก (สั้นหรือยาว) → baseline ไม่ปนท่ากว้าง; นาฬิกา _unblk รีเซ็ตเฉพาะบล็อกยาว
+    def knee_ratio_of(frames):
+        res, _, c = run_cal(frames)
+        return res, c
+    clean, c_clean = knee_ratio_of([wide_raw(i / 30, 0.18) for i in range(90)])
+    k_clean = c_clean.baseline.feat["knee_ratio"]
+    for secs in (0.3, 0.6, 2.0):
+        n = int(secs * 30)
+        fr = [wide_raw(i / 30, 0.18) for i in range(20)] + [wide_raw((20 + i) / 30, 0.28) for i in range(n)]
+        fr += [wide_raw((20 + n + i) / 30, 0.18) for i in range(120)]
+        res, c = knee_ratio_of(fr)
+        k = c.baseline.feat["knee_ratio"] if res is not None else None
+        ok &= check(f"ยืน 0.9 → กว้าง 1.4 {secs} วิ → แก้เป็น 0.9: baseline ไม่ปนท่ากว้าง (knee_ratio ฐาน {k_clean:.2f} ไม่ใช่ท่ากว้าง)",
+                    res is not None and abs(k - k_clean) < 0.02, (k, k_clean))
+        ok &= check(f"  stance_ratio ที่รายงาน ≈ 0.9 (กว้าง {secs} วิ)", abs(c.stance_ratio - 0.9) < 0.03, c.stance_ratio)
+    # (ง) ยืน 0.9 แล้วกาง 1.6 ช่วง 0.3 วิ ต่อด้วยยืน 0.9 → ไม่จบ Calibrate ด้วยตัวอย่างท่ากว้างปน
+    fr = [wide_raw(i / 30, 0.18) for i in range(40)] + [wide_raw((40 + i) / 30, 0.32) for i in range(9)] + [wide_raw((49 + i) / 30, 0.18) for i in range(60)]
+    res, c = knee_ratio_of(fr)
+    ratios_in = [float(np.linalg.norm(x.W[sc.L_ANK] - x.W[sc.R_ANK]) / np.linalg.norm(x.W[sc.L_SH] - x.W[sc.R_SH])) for x in c.samples]
+    ok &= check("ยืน 0.9 → กาง 1.6 นาน 0.3 วิ → กลับ 0.9: ตัวอย่างใน baseline ไม่มีท่ากว้าง", res is not None and max(ratios_in) < 1.0, max(ratios_in) if ratios_in else None)
+    # (ข) กว้าง 0.5 วิ → แก้เท้า แต่เข่างอ ~113° → ต้องไม่ผ่านก่อน ~10 วิ
+    fr = [wide_raw(i / 30, 0.28) for i in range(15)] + [bent(wide_raw((15 + i) / 30, 0.18)) for i in range(30 * 9)]
+    res, c = knee_ratio_of(fr)
+    ok &= check("กว้าง 0.5 วิ → แก้เท้าแต่เข่างอ ~113° → ไม่ผ่านใน 9 วิ (ด่านเข่ายังไม่หมดเวลา)", res is None, c.message)
+    # นาฬิกา: บล็อกสั้นไม่รีเซ็ต _unblk, บล็อกยาวรีเซ็ต
     c = sc.Calibrator("oblique")
-    for i in range(12):
-        c.add(wide_raw(i / 30, 0.17))
-    n_before = len(c.samples)
-    for i in range(12, 40):                                  # กว้าง 1.4 ~0.9 วิ (มัธยฐานเกิน >1.25 ต่อเนื่อง < 1 วิ ในส่วนที่บล็อก)
+    for i in range(60):
+        c.add(wide_raw(i / 30, 0.18))
+    t_before = c._unblk
+    for i in range(60, 69):                                  # กว้าง 0.3 วิ
         c.add(wide_raw(i / 30, 0.28))
-    ok &= check("บล็อกสั้นจนยังไม่ถึง CALIB_STANCE_BLOCK_RESET_S → _stance_t ยังไม่ถูกตั้ง", c._stance_t is None or c._blocked is False, (c._stance_t, c._blocked))
+    ok &= check("บล็อกสั้น (<1 วิ): ล้างตัวอย่าง แต่ _unblk ไม่ถูกรีเซ็ต", len(c.samples) == 0 and c._unblk >= t_before - 0.01 and c._unblk > 1.0, (len(c.samples), c._unblk, t_before))
     c = sc.Calibrator("oblique")
-    for i in range(90):
+    for i in range(60):
+        c.add(wide_raw(i / 30, 0.18))
+    for i in range(60, 60 + 90):                              # กว้าง 3 วิ
         c.add(wide_raw(i / 30, 0.28))
-    ok &= check("บล็อกต่อเนื่องเกิน 1 วิ → _stance_t ถูกตั้ง และล้างตัวอย่าง", c._stance_t is not None and len(c.samples) == 0, (c._stance_t, len(c.samples)))
+    ok &= check("บล็อกต่อเนื่องเกิน 1 วิ: _unblk ถูกรีเซ็ตเป็น 0 และล้างตัวอย่าง", c._unblk == 0.0 and len(c.samples) == 0, (c._unblk, len(c.samples)))
+    # (ค) ratio 1.225 + noise σ0.1 + ข้อเท้าแกว่งสองข้าง 3 แกน σ1.5 ซม. 12 seed → ผ่านภายใน 20 วิ ทุก seed
+    def noisy3(seed, T=40):
+        rng = np.random.default_rng(seed)
+        c = sc.Calibrator("oblique")
+        for i in range(T * 30):
+            r = standing_raw(i / 30)
+            h = max(0.2, 1.225 + rng.normal(0, 0.1)) * 0.4 / 2
+            r.W[sc.L_ANK][0], r.W[sc.R_ANK][0] = h, -h
+            for a_ in (sc.L_ANK, sc.R_ANK):
+                r.W[a_] += rng.normal(0, 0.015, 3)
+            if c.add(r) is not None:
+                return i / 30
+        return None
+    times = [noisy3(sd_) for sd_ in range(12)]
+    ok &= check("ratio จริง 1.225 + noise σ0.1 + ข้อเท้าแกว่งสองข้าง 3 แกน σ1.5 ซม. (12 seed) → ผ่านภายใน 20 วิ ทุก seed",
+                all(t_ is not None and t_ <= 20 for t_ in times), times)
+    # ratio 1.4 คงที่ 120 วิ → ไม่ผ่านตลอด (ไม่มีทางออกตามเวลา)
+    res, msgs, c = run_cal([wide_raw(i / 30, 0.28) for i in range(120 * 30)])
+    ok &= check("ratio 1.4 คงที่ 120 วิ → ไม่ผ่านตลอด", res is None, c.message)
+    # ข้อความไม่กะพริบ: ratio แกว่งรอบเกณฑ์ → ข้อความระยะเท้าคงอย่างน้อย CALIB_STANCE_MSG_HOLD_S หลังบล็อกครั้งล่าสุด
+    c = sc.Calibrator("oblique")
+    rng = np.random.default_rng(3)
+    flips, prev = 0, None
+    for i in range(30 * 20):
+        r = standing_raw(i / 30)
+        h = max(0.2, 1.25 + rng.normal(0, 0.05)) * 0.4 / 2
+        r.W[sc.L_ANK][0], r.W[sc.R_ANK][0] = h, -h
+        c.add(r)
+        cur = "สะโพก" in c.message
+        flips += prev is not None and cur != prev
+        prev = cur
+    ok &= check("ratio แกว่งรอบ 1.25: ข้อความระยะเท้าไม่สลับถี่ (เปลี่ยนไม่เกิน 1 ครั้งต่อ ~1 วิ โดยเฉลี่ย)", flips <= 20, flips)
 
     # 23) tutorial scored สะท้อน PENALIZED_IDS
     got = [s_["scored"] for s_ in sc.tutorial_steps()]
