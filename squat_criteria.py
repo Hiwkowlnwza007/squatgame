@@ -24,6 +24,8 @@ VIS_MIN = 0.5            # visibility ขั้นต่ำของจุดท
 CALIB_FRAMES = 20        # (ใช้เฉพาะ calibrate_offline กับคลิป) จำนวนเฟรมที่ใช้เก็บค่าฐาน
 CALIB_S = 0.7            # กล้องสด: ต้องยืนนิ่งต่อเนื่องกี่วินาที (≈20 เฟรมที่ 30 fps)
 CALIB_MIN_FRAMES = 8     # และต้องมีอย่างน้อยกี่เฟรม (กัน fps ต่ำมากจนเหลือไม่กี่เฟรม)
+CALIB_KEEP_FRAMES = CALIB_MIN_FRAMES + 2  # หน้าต่างตัวอย่างตัดตามเวลา (CALIB_S*1.5) แต่ไม่ตัดจนเหลือน้อยกว่านี้ (ไม่งั้นที่ fps ต่ำ ≤6 fps หน้าต่าง 1.05 วิ มี <8 เฟรม Calibrate ไม่มีวันผ่าน); ที่ ≥10 fps ไม่มีผล
+CALIB_MIN_FPS = 4.0      # fps ต่ำกว่านี้ Calibrate ไม่ผ่านและบอกสาเหตุ (กล้องช้าเกินไป) ค่าตั้งต้น
 CALIB_STILL_M = 0.03     # ช่วงขยับสะโพกสูงสุดระหว่างเก็บค่าฐาน (เมตร)
 # (เกณฑ์ระยะเท้าตอน Calibrate ใช้ TH["stance_ratio_min"/"stance_ratio_max"] ตัวเดียวกับข้อ 11 — ไม่มีสองค่า)
 CALIB_KNEE_MIN_DEG = 130.0  # มุมเข่า "มัธยฐาน" ต่ำสุดตอน Calibrate กันเก็บค่าฐานจากท่าย่อครึ่ง (ย่อครึ่ง ~100-110°)
@@ -543,7 +545,7 @@ class Calibrator:
                 return None
         self.samples.append(raw)
         self.message = "นิ่งไว้..." if feet_ok else "นิ่งไว้... (ไม่เห็นเท้า: บางข้อจะวัดไม่ได้)"
-        while len(self.samples) > 1 and raw.t - self.samples[0].t > CALIB_S * 1.5:
+        while len(self.samples) > CALIB_KEEP_FRAMES and raw.t - self.samples[0].t > CALIB_S * 1.5:
             self.samples.pop(0)                       # เก็บแค่หน้าต่างล่าสุด
         # ด่านระยะเท้า (เกณฑ์เดียวกับข้อ 11): มัธยฐาน ratio ของหน้าต่างล่าสุด (ไม่ตัดสินจากเฟรมเดียว) ไม่มี hysteresis (ตรรกะเรียบ)
         # ไม่ผ่าน = บล็อกจนกว่าผู้เล่นจะปรับท่า (ไม่มีทางออกตามเวลา) และ "ล้างตัวอย่างทุกครั้ง" (สั้นหรือยาว) → baseline ไม่ปนท่ากว้าง
@@ -557,6 +559,12 @@ class Calibrator:
         self._unblk += dt
         if raw.t - self._stance_msg_t < CALIB_STANCE_MSG_HOLD_S:
             self.message = self._stance_msg           # คงข้อความระยะเท้าไว้อีกสักพัก ไม่กะพริบกลับเป็น "นิ่งไว้..."
+        if len(self.samples) >= 4:
+            span = self.samples[-1].t - self.samples[0].t
+            if span > 0 and (len(self.samples) - 1) / span < CALIB_MIN_FPS * 0.95:
+                # กล้องช้าเกินไปจะเก็บตัวอย่างพอไม่ได้ → ไม่ค้างที่ "นิ่งไว้..." เฉยๆ บอกสาเหตุ (ไม่ใช่ความผิดผู้เล่น)
+                self.message = "กล้องช้าเกินไป (ต่ำกว่า 4 เฟรม/วินาที) เฟรมน้อยเกินไปที่จะ Calibrate ลดความละเอียดกล้องหรือปิดโปรแกรมอื่น"
+                return None
         if len(self.samples) < CALIB_MIN_FRAMES or self.samples[-1].t - self.samples[0].t < CALIB_S * 0.95:
             return None
         # ต้องยืนเหยียดเข่า ไม่งั้นนิ่งในท่าย่อครึ่งก็ถูกเก็บเป็นค่าฐาน (นับรอบและทุกเกณฑ์จะผิดทั้งเซสชัน)

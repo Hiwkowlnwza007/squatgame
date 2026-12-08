@@ -1204,6 +1204,22 @@ def main():
     for fps_ in (15, 10):
         res, msgs, c = run_cal([wide_raw(i / fps_, 0.28) for i in range(fps_ // 2)] + [bent(wide_raw((fps_ // 2 + i) / fps_, 0.18)) for i in range(fps_ * 9)])
         ok &= check(f"กว้าง 0.5 วิ → แก้เท้าแต่เข่างอ ~113° @{fps_}fps → ไม่ผ่านใน 9 วิ", res is None, c.message)
+    # รอบ 10: fps ต่ำ (หน้าต่างตัวอย่างต้องรองรับ CALIB_MIN_FRAMES เฟรม)
+    for fps_ in (4, 5, 6, 7):
+        res, msgs, c = run_cal([wide_raw(i / fps_, 0.18) for i in range(int(8 * fps_))])
+        t_ok = c.samples[-1].t if res is not None else None
+        ok &= check(f"ยืนนิ่ง ratio 0.9 @{fps_}fps → ผ่าน Calibrate ภายใน 6 วิ", res is not None and t_ok <= 6.0, (t_ok, c.message))
+    res, msgs, c = run_cal([wide_raw(i / 5, 0.28) for i in range(5 * 60)])
+    ok &= check("ratio 1.4 คงที่ @5fps 60 วิ → ไม่ผ่าน", res is None, c.message)
+    for fps_ in (5, 7):
+        res, msgs, c = run_cal([wide_raw(i / fps_, 0.28) for i in range(max(2, fps_ // 2))] + [bent(wide_raw((fps_ // 2 + i) / fps_, 0.18)) for i in range(fps_ * 9)])
+        ok &= check(f"กว้างแล้วเข่างอ ~113° @{fps_}fps → ไม่ผ่านก่อนด่านเข่าหมดเวลา (9 วิ)", res is None, c.message)
+    res, c = knee_ratio_of(wide_cases(5, 2, 0.32))
+    ok &= check("ไม่นิ่ง 3 วิ → กาง 1.6 นาน 2 เฟรม @5fps → ยืน 0.9: ผ่าน และไม่มีเฟรมกว้างใน baseline (ตัวกรอง/ล้างตัวอย่างใช้ได้ที่ fps ต่ำ)",
+                res is not None and n_wide_in(c) == 0 and abs(c.baseline.feat["knee_ratio"] - k_clean) <= 0.02, (res is not None, n_wide_in(c) if res is not None else None))
+    for fps_ in (3, 3.5):
+        res, msgs, c = run_cal([wide_raw(i / fps_, 0.18) for i in range(int(20 * fps_))])
+        ok &= check(f"กล้อง {fps_} fps (<4) → ไม่ผ่าน และข้อความบอกว่ากล้องช้าเกินไป (ไม่ค้าง 'นิ่งไว้...')", res is None and "กล้องช้าเกินไป" in c.message, c.message)
     # ข้อความไม่กะพริบ: ratio แกว่งรอบเกณฑ์ → ข้อความระยะเท้าคงอย่างน้อย CALIB_STANCE_MSG_HOLD_S หลังบล็อกครั้งล่าสุด
     c = sc.Calibrator("oblique")
     rng = np.random.default_rng(3)
