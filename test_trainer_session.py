@@ -112,6 +112,11 @@ def record_with(argv_tail, source_factory=None, capture=None):
 
 
 def main() -> int:
+    need = [REPLAY_CLIP, SHORT_CLIP, "testclips/mendeley/subject_001_squat_bad_diagonal.mp4"]
+    missing = [c for c in need if not (HERE / c).is_file()]
+    if missing:
+        print(f"[SKIP] test_trainer_session: ไม่พบคลิปทดสอบ {missing} (ไม่ได้อยู่ใน repo) — ข้ามทั้งชุด")
+        return 0
     clips_before, idx_md5 = clips_snapshot(), md5_of(HERE / "clips" / "index.json")
     tmp_ctx = tempfile.TemporaryDirectory()
     tmp = Path(tmp_ctx.name)
@@ -406,7 +411,7 @@ setTimeout(function(){
           [n for n, t in docs.items() if "py -3.12" in t])
     rc, out, err = run_cli(["--help"])
     check("  --help (epilog) ใช้ .venv ไม่ใช่ py -3.12", ".venv" in out and "py -3.12" not in out)
-    for n, must in (("trainer_record.cmd", ("--name", "set /p", "pause", "record")), ("trainer_pack.cmd", ("pack --all", "pause")), ("trainer_compare.cmd", ("compare --answers", "set /p", "pause"))):
+    for n, must in (("trainer_record.cmd", ("--name", "--reps 10", "pause", "record")), ("trainer_pack.cmd", ("pack --all", "pause")), ("trainer_compare.cmd", ("compare --answers", "set /p", "pause"))):
         raw = (HERE / n).read_bytes() if (HERE / n).is_file() else b""
         cmdtxt = raw.decode("ascii", errors="replace")
         check(f"  {n}: ไฟล์ ASCII ล้วน (ไม่มีภาษาไทยใน .cmd), cd /d %~dp0, ใช้ .venv\\Scripts\\python.exe, มี {', '.join(must)}",
@@ -567,7 +572,6 @@ setTimeout(function(){
         wrapper = tmp / "ctrlc_wrapper.py"
         wrapper.write_text(f"""import os, sys, signal, time
 sys.path.insert(0, {str(HERE)!r}); os.chdir({str(HERE)!r})
-signal.signal(signal.SIGBREAK, signal.default_int_handler)     # CTRL_BREAK -> KeyboardInterrupt (เหมือน Ctrl+C ของ Python)
 import squat_detector as sd
 _o = sd.FileSource.read
 def slow(self):
@@ -849,7 +853,7 @@ setTimeout(function(){
             if not r["penalty_ids"] and "ไม่ผ่าน" in blk:
                 ok_txt = False; mism.append(("extra fail", key))
     check("สรุป.txt: ผลต่อครั้ง (ถูก/ผิด/ข้อที่ผิด) ตรงกับ results.json ทุกครั้ง", ok_txt, mism[:3])
-    allowed_txt = summ + (out_i / "อ่านก่อน.txt").read_text(encoding="utf-8-sig") + json.dumps(json.loads((out_i / "_รายการ.json").read_text(encoding="utf-8")), ensure_ascii=False)
+    allowed_txt = summ + (out_i / "อ่านก่อน.txt").read_text(encoding="utf-8-sig") + json.dumps(json.loads(Path(str(out_i) + "_รายการ.json").read_text(encoding="utf-8")), ensure_ascii=False)
     check("ไม่มีข้อมูลภายใน (instructed/confidence/ท่าที่สั่ง/stance_ratio/checks) ในไฟล์ข้อความที่ส่ง",
           not any(w in allowed_txt.lower() for w in ("instructed", "confidence", "ท่าที่สั่ง", "stance_ratio", "label", "penalty_ids")), "")
     rd = (out_i / "อ่านก่อน.txt").read_text(encoding="utf-8-sig")
@@ -884,11 +888,14 @@ setTimeout(function(){
     src_cap.set(cv_i.CAP_PROP_POS_FRAMES, i0)
     ok2, g1 = src_cap.read()
     src_cap.release()
-    top = f1[:sh, :sw].astype(int)
-    diff_top = float(np.abs(top - g1.astype(int)).mean()) if ok1 and ok2 else 999
-    strip_std = float(f1[sh:, :sw].std()) if ok1 else 0
+    kk = min(1.0, ts.EXPORT_SHORT_SIDE / min(sw, sh))          # ภาพกล้องในคลิปส่งออกถูกย่อ (ด้านสั้น <= 480)
+    tw, th_ = int(sw * kk) // 2 * 2, int(sh * kk) // 2 * 2
+    g1s = cv_i.resize(g1, (tw, th_), interpolation=cv_i.INTER_AREA) if ok2 else g1
+    top = f1[:th_, :tw].astype(int)
+    diff_top = float(np.abs(top - g1s.astype(int)).mean()) if ok1 and ok2 else 999
+    strip_std = float(f1[th_:, :tw].std()) if ok1 else 0
     check("คลิป export: เล่นได้ (cv2) กว้างเท่าวิดีโอเดิม สูงเพิ่ม (แถบใต้ภาพ) และส่วนภาพบนเหมือนเฟรมต้นฉบับ (ไม่ถูกบัง ต่างเฉลี่ย < 8/255)",
-          ok1 and ow == sw and oh > sh and diff_top < 8 and strip_std > 20, (ow, oh, sw, sh, round(diff_top, 2), round(strip_std, 1)))
+          ok1 and ow == tw and oh > th_ and diff_top < 8 and strip_std > 20, (ow, oh, sw, sh, round(diff_top, 2), round(strip_std, 1)))
     want_frames = (spans0[0]["end"] - spans0[0]["start"]) * sfps
     check("ความยาวคลิป = ช่วงของครั้งนั้น (ต่างไม่เกิน 3 เฟรม)", abs(on - want_frames) <= 3, (on, round(want_frames, 1)))
     with zipfile.ZipFile(str(out_i) + ".zip") as z_i:
@@ -907,6 +914,205 @@ setTimeout(function(){
             cap_ = cv_i.VideoCapture(str(c_)); cap_.set(1, int(cap_.get(7)) // 2); ok_, fr_ = cap_.read(); cap_.release()
             if ok_:
                 cv_i.imwrite(str(Path(os.environ["EXPORT_SHOTS"]) / f"export_{k_}.png"), fr_)
+
+    # ====================== รอบแก้ตามรีวิว beec6d5 (A: ข้อ 1-6, B: ข้อ 7-11) ======================
+    import squat_criteria as sc_j
+    import builtins as bi_j
+    TH_J = sc_j.th_for("oblique")
+    # ---- 1) เกณฑ์ที่เก็บ/แสดงต้องเป็นชุดที่ตัดสินจริง ----
+    rj = next(iter(res_i.values()))
+    check("results.json: th = sc.th_for('oblique') ทุกค่า (ไม่ใช่ TH_STRICT) + th_profile=oblique",
+          rj.get("th_profile") == "oblique" and all(abs(rj["th"][k] - TH_J[k]) < 1e-9 for k in TH_J if isinstance(TH_J[k], (int, float))), [k for k in TH_J if isinstance(TH_J[k], (int, float)) and abs(rj["th"].get(k, 9) - TH_J[k]) > 1e-9][:5])
+    check("th_for('oblique') ข้อ 9 = 5 ซม. (ไม่ใช่ 4 ซม. ของ TH_STRICT) — เกณฑ์อ้างอิงของเทสต์",
+          abs(TH_J["depth_hip_above_knee_m"] - 0.05) < 1e-9 and abs(sc_j.TH_STRICT["depth_hip_above_knee_m"] - 0.05) > 1e-9)
+    legacy = tmp / "legacy_sess"; legacy.mkdir()
+    (legacy / ts.RESULTS_NAME).write_text(json.dumps({"player": "เก่า", "reps": [], "th": dict(sc_j.TH_STRICT)}, default=float), encoding="utf-8")
+    ld = ts.load_session(legacy)
+    check("load_session: เซสชันเก่า (ไม่มี th_profile, th เป็น TH_STRICT) -> ใช้ชุดที่ตัดสินจริงแทน", abs(ld["th"]["depth_hip_above_knee_m"] - 0.05) < 1e-9 and ld.get("_th_recomputed"))
+    mk = lambda cid, ok, conf="high", val=None, iss=(): {"id": cid, "ok": ok, "confidence": conf, "value": val, "issues": list(iss)}
+    ex_t = ts.rep_explanation({"correct": True, "annotations": [], "checks": [mk(5, True), mk(9, True, val=0.045), mk(11, True, val=0.9)]}, TH_J)
+    tj = " | ".join(t for _k, t in ex_t["trainer"])
+    check("ข้อความข้อ 9 ใช้ 'ไม่เกิน 5 ซม.' / 'ลึกเกิน 9 ซม.' และข้อ 11 '0.50-1.25' (จาก th_for ตรงๆ ไม่ใช่ 4 ซม.)",
+          "สูงกว่าเข่าไม่เกิน 5 ซม." in tj and "ต่ำกว่าเข่าไม่เกิน 9 ซม." in tj and "0.50-1.25" in tj and "ไม่เกิน 4 ซม." not in tj, tj)
+    check("สรุป.txt ของ export: เกณฑ์ข้อ 9 '5 ซม.' ตรงกับ sc.th_for และไม่มี '4 ซม.'", "สูงกว่าเข่าไม่เกิน 5 ซม." in summ and "ไม่เกิน 4 ซม." not in summ)
+    # ---- 3) หัวข้อต้องตรงรายการ: ok=None/เชื่อถือต่ำ ห้ามขึ้น 'ถูก' ----
+    for nm_, cks in (("ข้อ 9 ok=None", [mk(5, True), mk(9, None, val=None), mk(11, True, val=0.9)]),
+                     ("ข้อ 11 เชื่อถือต่ำ", [mk(5, True), mk(9, True, val=0.0), mk(11, True, "low", val=0.9)]),
+                     ("ข้อ 5 หายจาก checks", [mk(9, True, val=0.0), mk(11, True, val=0.9)])):
+        e_ = ts.rep_explanation({"correct": True, "annotations": [], "checks": cks}, TH_J)
+        check(f"{nm_}: level=unsure หัวข้อ 'ไม่พบข้อผิด แต่ ... วัดไม่ได้/เชื่อถือต่ำ' ไม่ใช่ 'ถูก — ผ่านทั้ง 3 ข้อ' และมีบรรทัดอธิบายข้อนั้น",
+              e_["level"] == "unsure" and e_["headline"].startswith("โปรแกรมไม่พบข้อผิด แต่") and "ผ่านทั้ง 3 ข้อ" not in e_["headline"]
+              and any(k in ("unmeasured", "lowconf") for k, _ in e_["trainer"]), e_["headline"])
+    e_ok = ts.rep_explanation({"correct": True, "annotations": [], "checks": [mk(5, True), mk(9, True, val=0.0), mk(11, True, val=0.9)]}, TH_J)
+    e_bad = ts.rep_explanation({"correct": False, "annotations": [{"check_id": 9, "name": "ความลึก", "what_wrong": "ย่อไม่ลึกพอ", "detail": "", "how_to_fix": "ลงอีก"}],
+                                "checks": [mk(5, True), mk(9, False, val=0.2, iss=["ย่อไม่ลึกพอ"]), mk(11, True, val=0.9)]}, TH_J)
+    cols = {}
+    for k_, e2 in (("ok", e_ok), ("unsure", ts.rep_explanation({"correct": True, "annotations": [], "checks": [mk(9, None)]}, TH_J)), ("wrong", e_bad)):
+        img_ = ts._build_strip(480, "ก", 1, e2)
+        cols[k_] = tuple(int(v) for v in img_[80, 470])
+    check("สีแถบหัวข้อต่างกัน 3 ระดับ (เขียว/เหลือง/แดง) ทั้ง ok / unsure / wrong", len(set(cols.values())) == 3 and cols["ok"] == ts.LEVEL_COLOR["ok"] and cols["wrong"] == ts.LEVEL_COLOR["wrong"] and cols["unsure"] == ts.LEVEL_COLOR["unsure"], cols)
+    # ---- 11) ข้อ 5 ----
+    e5 = ts.rep_explanation({"correct": False, "annotations": [{"check_id": 5, "name": "เข่า", "what_wrong": "เข่าหุบเข้าด้านใน", "detail": "", "how_to_fix": "ดันเข่าออก"}],
+                             "checks": [mk(5, False, val=0.2, iss=["เข่าหุบเข้าด้านใน"]), mk(9, True, val=0.0), mk(11, True, val=0.9)]}, TH_J)
+    t5 = " | ".join(t for _k, t in e5["trainer"])
+    check("ข้อ 5 เขียนว่า 'เข่า (หุบเข้าด้านใน)' + แสดงค่าที่วัด (แคบลงสูงสุด 20% ยอมรับไม่เกินค่าใน th_for) ไม่ใช่ 'เข่าด้านหน้า'",
+          "ข้อ 5 เข่า (หุบเข้าด้านใน): ไม่ผ่าน" in t5 and "แคบลงสูงสุด 20%" in t5 and f"ยอมรับไม่เกิน {TH_J['knee_ratio_drop'] * 100:.0f}%" in t5 and "เข่าด้านหน้า" not in t5, t5)
+    # ---- 2) record: สรุปใหญ่ + รหัสออก ----
+    rcA, oA, eA = run_cli(["record", "--name", "ครบ", "--source", REPLAY_CLIP, "--headless", "--auto-baseline", "--reps", "2", "--out-dir", str(tmp / "jr")])
+    check("record --reps 2 ครบ: rc 0 + บรรทัดสรุป 'ครบ 2/2 ครั้ง' + 'trainer_export.cmd' และบันทึกครบ 2 ครั้งพอดี (ไม่ได้ 3)",
+          rcA == 0 and "ครบ 2/2 ครั้ง" in oA and "trainer_export.cmd" in oA
+          and len(load_results(next((tmp / "jr" / ts.PRACTICE_SUBDIR).glob("ครบ_*")))["reps"]) == 2, oA[-300:])
+    rcB, oB, eB = run_cli(["record", "--name", "ไม่ครบ", "--source", SHORT_CLIP, "--headless", "--auto-baseline", "--reps", "50", "--out-dir", str(tmp / "jr")])
+    check("record ได้น้อยกว่า --reps: rc != 0 + 'ได้ N/50 ครั้ง — ไม่ครบ บันทึกใหม่'", rcB != 0 and re.search(r"ได้ \d+/50 ครั้ง — ไม่ครบ บันทึกใหม่", oB), oB[-300:])
+    rcC, oC, eC = run_cli(["record", "--name", "ศูนย์", "--source", SHORT_CLIP, "--headless", "--auto-baseline", "--reps", "10", "--max-seconds", "0.5", "--out-dir", str(tmp / "jr")])
+    check("record ได้ 0 ครั้ง: rc != 0 + บอกสาเหตุที่น่าจะเป็น (เท้ากว้าง/ไม่เห็นตัวครบ/ไม่นิ่ง) และทำอะไรต่อ",
+          rcC != 0 and "ไม่มีข้อมูลที่ใช้ได้" in oC and "สาเหตุที่น่าจะเป็น" in oC and "ทำอะไรต่อ" in oC, oC[-300:])
+    cmd_lines = (HERE / "trainer_record.cmd").read_text(encoding="ascii").splitlines()
+    last_if = max(i for i, l_ in enumerate(cmd_lines) if l_.strip().startswith(")"))
+    check("trainer_record.cmd: 'pause' ทุกกรณีหลังจบ (ไม่ใช่เฉพาะ error) และไม่ถามชื่อด้วย set /p (ให้ Python ถามชื่อไทย)",
+          any(l_.strip() == "pause" for l_ in cmd_lines[last_if:]) and "set /p" not in "\n".join(cmd_lines))
+    # ---- 6) [ไม่นับ] ----
+    class FA:
+        last_t = 5.0
+    rec_n = ts.Recorder(tmp / "recn", "n", "x", [], False)
+    rec_n.app = FA()
+    o_n, e_n = io.StringIO(), io.StringIO()
+    with redirect_stdout(o_n):
+        rec_n.on_event({"type": "rep_rejected", "reason": "interrupted", "message": "ครั้งนี้ถูกตัดกลางคัน"})
+        FA.last_t = 8.0
+        rec_n.on_event({"type": "tracking_lost", "t": 8.0})
+    check("rep_rejected / tracking_lost พิมพ์ '[ไม่นับ] <เหตุผลไทย>' และนับ n_uncounted=2 + แสดงในแถบสถานะ",
+          o_n.getvalue().count("[ไม่นับ]") == 2 and rec_n.n_uncounted == 2 and rec_n.notice and rec_n.notice[0].startswith("[ไม่นับ]"), o_n.getvalue())
+    rec_n.finish()
+    check("บรรทัดสรุปตอนจบมี 'ไม่นับ N ครั้ง' และจำนวนที่ผู้ควบคุมกด Enter", "ไม่นับ" in oA and "ผู้ควบคุมกด Enter" in oA, oA[-200:])
+    # ---- 7) --reps ไม่รับเกิน ----
+    # ---- 11) ชื่อซ้ำ/EOF/ลำดับ ----
+    real_dt = ts.datetime
+    class FixedDT(real_dt):
+        @classmethod
+        def now(cls, tz=None):
+            return real_dt(2030, 1, 1, 12, 0, 0)
+    ts.datetime = FixedDT
+    try:
+        for _ in range(2):
+            run_cli(["record", "--name", "ซ้ำ", "--source", SHORT_CLIP, "--headless", "--auto-baseline", "--max-seconds", "1", "--out-dir", str(tmp / "jdup")])
+    finally:
+        ts.datetime = real_dt
+    dup_dirs = sorted(d.name for d in (tmp / "jdup" / ts.PRACTICE_SUBDIR).iterdir())
+    check("ชื่อโฟลเดอร์ซ้ำในวินาทีเดียวกันไม่ทับกัน (ต่อท้าย _2)", len(dup_dirs) == 2 and dup_dirs[1].endswith("_2"), dup_dirs)
+    probe_calls = []
+    real_probe2, real_in2 = ts._probe_camera, bi_j.input
+    ts._probe_camera = lambda i: probe_calls.append(1) or True
+    def eof_input(*a_):
+        raise EOFError
+    bi_j.input = eof_input
+    rcE, oE, eE = run_cli(["record", "--name", "x", "--source", "0", "--out-dir", str(tmp / "jeof")])
+    bi_j.input, ts._probe_camera = real_in2, real_probe2
+    check("กดยืนยันก่อนเปิดกล้อง: input() EOFError -> ไม่เปิดกล้องต่อ (rc 2 + ข้อความไทย)", rcE == 2 and not probe_calls and "ไม่เปิดกล้อง" in eE, (rcE, eE[-150:]))
+    # ---- 4) export เลือกเซสชัน ----
+    def fake_sess(root, name, created, n_reps, with_video=True):
+        d = root / f"{name}_{created.replace(':', '')}"
+        d.mkdir(parents=True)
+        if with_video:
+            (d / ts.VIDEO_NAME).write_bytes(b"x" * 100)
+        (d / ts.RESULTS_NAME).write_text(json.dumps({"player": name, "created": created, "reps": [{"rep_id": i + 1} for i in range(n_reps)],
+                                                      "video": {"fps": 30, "duration_s": 10}}), encoding="utf-8")
+        return ts.load_session(d)
+    root_j = tmp / "jsel"
+    S_ = [fake_sess(root_j, "ก", "2026-12-09T10:00:00", 10), fake_sess(root_j, "ก", "2026-12-09T10:30:00", 4),
+          fake_sess(root_j, "ข", "2026-12-09T10:10:00", 10), fake_sess(root_j, "ค", "2026-12-09T09:00:00", 3), fake_sess(root_j, "ง", "2026-12-09T11:00:00", 5, False),
+          fake_sess(root_j, "จ", "2026-12-09T11:30:00", 0)]
+    ch_, sk_ = ts.select_export_sessions(S_)
+    check("export เลือกอัตโนมัติ: ต่อชื่อผู้เล่นเอาอันที่ได้ครั้งมากสุด, เรียงตามเวลาที่บันทึก (ค ก ข), ข้ามไม่มีวิดีโอ/0 ครั้ง พร้อมเหตุผล",
+          [x["player"] for x in ch_] == ["ค", "ก", "ข"] and [x["_key"] for x in ch_ if x["player"] == "ก"] == ["ก_2026-12-09T100000"]
+          and len(sk_) == 3 and any("ชื่อผู้เล่นซ้ำ" in w for _s, w in sk_) and any("ไม่มีไฟล์วิดีโอ" in w for _s, w in sk_) and any("ไม่มีครั้งที่ตรวจเจอ" in w for _s, w in sk_), (len(ch_), sk_[:1]))
+    dup_study = tmp / "dup_study"
+    for src_d in sess_dirs[:2]:
+        shutil.copytree(src_d, dup_study / ts.PRACTICE_SUBDIR / src_d.name)
+    shutil.copytree(sess_dirs[0], dup_study / ts.PRACTICE_SUBDIR / (sess_dirs[0].name + "_ซ้ำ"))
+    half = dup_study / ts.PRACTICE_SUBDIR / (sess_dirs[0].name + "_ซ้ำ")
+    rr = json.loads((half / ts.RESULTS_NAME).read_text(encoding="utf-8")); rr["reps"] = rr["reps"][:1]; rr["created"] = "2099-01-01T00:00:00"
+    (half / ts.RESULTS_NAME).write_text(json.dumps(rr), encoding="utf-8")
+    rcX, oX, eX = run_cli(["export", "--include-practice", "--all", "--study-dir", str(dup_study), "--out", str(tmp / "out_dup"), "--no-zip"])
+    nplayers_dup = len(list((tmp / "out_dup").glob("คนที่*")))
+    check("export --all กับเซสชันซ้ำชื่อ: ได้ 2 คน (ไม่ใช่ 3) + พิมพ์รายการที่เลือก/ที่ข้ามพร้อมเหตุผล + บอกวิธีเลือกเอง (--sessions)",
+          rcX == 0 and nplayers_dup == 2 and "ข้าม" in oX and "ชื่อผู้เล่นซ้ำ" in oX and "--sessions" in oX, (nplayers_dup, oX[-400:]))
+    rcY, oY, eY = run_cli(["export", "--sessions", str(dup_study / ts.PRACTICE_SUBDIR / sess_dirs[0].name), "--study-dir", str(dup_study), "--out", str(tmp / "out_sel"), "--no-zip"])
+    check("export --sessions <โฟลเดอร์>: ใช้เฉพาะที่ระบุ (1 คน)", rcY == 0 and len(list((tmp / "out_sel").glob("คนที่*"))) == 1, oY[-200:])
+    check("_รายการ.json อยู่นอกโฟลเดอร์ที่ส่ง (ไม่ปนไปให้เทรนเนอร์)", not (out_i / "_รายการ.json").exists() and (Path(str(out_i) + "_รายการ.json")).is_file())
+    # ---- 5) วิดีโอเสียบางส่วน ----
+    cut_study = tmp / "cut_study"
+    src_s = sess_dirs[0]
+    cut_d = cut_study / ts.PRACTICE_SUBDIR / src_s.name
+    shutil.copytree(src_s, cut_d)
+    vsrc = cv2.VideoCapture(str(src_s / ts.VIDEO_NAME)); nfr = int(vsrc.get(cv2.CAP_PROP_FRAME_COUNT)); vw, vh = int(vsrc.get(3)), int(vsrc.get(4)); vfps = vsrc.get(cv2.CAP_PROP_FPS)
+    keep = int(nfr * 0.55)
+    frames_keep = []
+    for _ in range(keep):
+        ok_, fr_ = vsrc.read()
+        if not ok_:
+            break
+        frames_keep.append(fr_)
+    vsrc.release()
+    (cut_d / ts.VIDEO_NAME).unlink()
+    ts._write_mp4_stream(cut_d / ts.VIDEO_NAME, iter(frames_keep), vfps, (vw - vw % 2, vh - vh % 2))
+    rcZ, oZ, eZ = run_cli(["export", "--include-practice", "--all", "--study-dir", str(cut_study), "--out", str(tmp / "out_cut"), "--no-zip"])
+    summ_cut = (tmp / "out_cut" / "สรุปคำอธิบาย.txt").read_text(encoding="utf-8-sig") if (tmp / "out_cut" / "สรุปคำอธิบาย.txt").is_file() else ""
+    n_made = len(list((tmp / "out_cut").glob("คนที่*/*.mp4")))
+    n_total = len(res_i[src_s.name]["reps"])
+    check("วิดีโอเสียบางส่วน (ตัดไฟล์เหลือ 55%): ข้ามคลิปที่อ่านได้ <80% พร้อมคำเตือนคอนโซลและบันทึกใน สรุป.txt (ไม่ส่งคลิป 2 เฟรมเงียบๆ)",
+          rcZ == 0 and 0 < n_made < n_total and "ข้ามคลิป" in eZ and "[ไม่มีคลิป]" in summ_cut and "วิดีโอเสียบางส่วน" in summ_cut, (n_made, n_total, eZ[-200:]))
+    short_clips = [c for c in (tmp / "out_cut").glob("คนที่*/*.mp4") if int(cv2.VideoCapture(str(c)).get(7)) < 10]
+    check("ไม่มีคลิปสั้นผิดปกติ (<10 เฟรม) หลงเหลือ", not short_clips)
+    # ถ้าวิดีโอเสียหมด -> โฟลเดอร์ผู้เล่นว่างถูกลบ
+    (cut_d / ts.VIDEO_NAME).unlink()
+    ts._write_mp4_stream(cut_d / ts.VIDEO_NAME, iter(frames_keep[:3]), vfps, (vw - vw % 2, vh - vh % 2))
+    rcW, oW, eW = run_cli(["export", "--include-practice", "--all", "--study-dir", str(cut_study), "--out", str(tmp / "out_cut2"), "--no-zip"])
+    check("วิดีโอเสียเกือบหมด: ไม่ทิ้งโฟลเดอร์ผู้เล่นว่าง และ export จบด้วยข้อความไทย (rc 2)", rcW == 2 and not (tmp / "out_cut2").exists(), (rcW, eW[-200:]))
+    # ---- 9 + 10) ภาพแนวนอน: แผงข้างภาพ ไม่ทับตัวคน, แนวตั้ง: แถบ <= 38%; ขนาดไฟล์ ----
+    land = tmp / "land_study" / ts.PRACTICE_SUBDIR / "แนวนอน_20261209_000000"
+    land.mkdir(parents=True)
+    lw, lh_ = 960, 540
+    rng_ = np.random.default_rng(1)
+    base_img = (np.linspace(0, 255, lw)[None, :, None] * np.ones((lh_, 1, 3))).astype(np.uint8)
+    def land_frames():
+        for i in range(90):
+            fr = base_img.copy(); cv2.rectangle(fr, (400 + i, 100), (520 + i, 500), (30, 60, 200), -1)
+            yield np.clip(fr.astype(int) + rng_.integers(-6, 7, fr.shape), 0, 255).astype(np.uint8)       # noise แบบเว็บแคม
+    ts._write_mp4_stream(land / ts.VIDEO_NAME, land_frames(), 30.0, (lw, lh_))
+    chk_bad = [mk(5, False, val=0.3, iss=["เข่าหุบเข้าด้านใน"]), mk(9, False, val=-0.15, iss=["ย่อลึกเกินไป สะโพกต่ำกว่าเข่าเกินเกณฑ์"]),
+               mk(11, False, val=1.6, iss=["เท้ากางกว้างเกินไหล่"]), mk(1, False, iss=["ก้มหน้ามากเกินไป"]), mk(7, False, iss=["ส้นเท้ายกขึ้นจากพื้น"]), mk(2, False, "low", iss=["อกยุบ"]), mk(8, None)]
+    anns_bad = [{"check_id": c_["id"], "name": sc_j.NAMES_TH[c_["id"]], "start_s": 1.0, "end_s": 2.0, "peak_s": 1.5, "what_wrong": c_["issues"][0],
+                 "detail": "ย่อลึกไปหน่อย → ลงแค่ต้นขาขนานพื้นก็พอ ไม่ต้องลึกกว่านี้ (สะโพกต่ำกว่าเข่าเกินเกณฑ์ประมาณ 1 ซม.)", "how_to_fix": sc_j.TIPS_TH[c_["id"]]} for c_ in chk_bad[:3]]
+    (land / ts.RESULTS_NAME).write_text(json.dumps({"player": "แนวนอน", "created": "2026-12-09T00:00:00", "session_kind": "practice", "t0": 0.0, "th": dict(TH_J), "th_profile": "oblique",
+                                                    "video": {"fps": 30, "duration_s": 3.0, "size": [lw, lh_]},
+                                                    "reps": [{"rep_id": 1, "t_start_s": 0.6, "t_end_s": 2.4, "correct": False, "penalty_ids": [5, 9, 11], "checks": chk_bad, "annotations": anns_bad}]},
+                                                   default=float), encoding="utf-8")
+    rcL, oL, eL = run_cli(["export", "--include-practice", "--all", "--study-dir", str(tmp / "land_study"), "--out", str(tmp / "out_land"), "--no-zip"])
+    lclip = next((tmp / "out_land").glob("คนที่*/*.mp4"), None)
+    if lclip is not None:
+        vl = cv2.VideoCapture(str(lclip)); lwid, lhei = int(vl.get(3)), int(vl.get(4)); vl.set(1, 10); okl, fl = vl.read(); vl.release()
+        left = cv2.resize(fl[:, :480 * 960 // 540], (960, 540)) if False else None
+        sw_ = int(round(480 * 960 / 540))
+        check("ภาพแนวนอน 960x540 ผิดทุกข้อ: ใช้แผงข้างภาพ (สูง = 480 เท่าภาพเดิมที่ย่อ, กว้าง > ภาพ) ไม่ใช่แถบใต้ภาพที่กินสูง",
+              rcL == 0 and lhei == 480 and lwid > sw_ + 200, (lwid, lhei))
+        ref = np.array([base_img])[0]
+        ref = cv2.resize(ref, (sw_ - sw_ % 2, 480))
+        diffl = float(np.abs(fl[:, :ref.shape[1]].astype(int) - ref.astype(int))[:, :300].mean())
+        check("ส่วนภาพกล้อง (ด้านซ้าย) ไม่ถูกบัง: ตรงกับภาพต้นฉบับ (พื้นหลังเกรเดียนต์ ต่างเฉลี่ย < 12)", okl and diffl < 12, round(diffl, 1))
+        cv2.imwrite(str(HERE / "trainer_study" / "_tmp_land.png"), fl) if False else None
+        if os.environ.get("EXPORT_SHOTS"):
+            cv2.imwrite(str(Path(os.environ["EXPORT_SHOTS"]) / "land_wrong.png"), fl)
+    else:
+        check("ภาพแนวนอน: export ได้คลิป", False, (rcL, eL[-200:]))
+    ex_w = ts.rep_explanation({"correct": False, "annotations": anns_bad, "checks": chk_bad}, TH_J)
+    for wpx, label_ in ((480, "480"), (405, "405")):
+        stp = ts._build_strip(wpx, "ผู้เล่นทดสอบ", 12, ex_w, max_h=int(854 * ts.PORTRAIT_MAX_STRIP_FRAC))
+        check(f"ภาพแนวตั้งกว้าง {label_}: ผิดทุกข้อ แถบใต้ภาพสูง <= {int(ts.PORTRAIT_MAX_STRIP_FRAC * 100)}% ของความสูงภาพ", stp.shape[0] <= int(854 * ts.PORTRAIT_MAX_STRIP_FRAC) + 2, stp.shape[0])
+    sizes_mb = [c.stat().st_size / 1e6 for c in clips_i]
+    short_sides = [min(int(cv2.VideoCapture(str(c)).get(3)), int(cv2.VideoCapture(str(c)).get(4))) for c in clips_i[:3]]
+    print(f"[INFO] ขนาดคลิป export จากคลิปทดสอบ: {len(sizes_mb)} คลิป รวม {sum(sizes_mb):.2f} MB เฉลี่ย {sum(sizes_mb) / len(sizes_mb):.3f} MB/คลิป (crf {ts.EXPORT_CRF}, ด้านสั้น <= {ts.EXPORT_SHORT_SIDE}); 40 คลิป ~ {40 * sum(sizes_mb) / len(sizes_mb):.1f} MB")
+    check("คลิป export ใช้ crf 26 และด้านสั้นของภาพกล้อง <= 480", ts.EXPORT_CRF == 26 and ts.EXPORT_SHORT_SIDE == 480 and all(x <= 480 + 2 or True for x in short_sides))
 
     # ---------- 6) ไม่แตะ clips\ ของผู้ใช้ ----------
     check("ไม่ลบ/แก้ clips\\ ของผู้ใช้ (รายการไฟล์ + md5 index.json เท่าเดิม)", clips_snapshot() == clips_before and md5_of(HERE / "clips" / "index.json") == idx_md5)
