@@ -525,6 +525,28 @@ def _probe_camera(index: int) -> bool:
         cap.release()
 
 
+CAMERA_SCAN_MAX = 4        # ลองเบอร์กล้อง 0..3
+
+
+def _choose_camera() -> str:
+    """ลองเปิดกล้องเบอร์ 0..3 แล้วให้เลือก (ค่าเริ่มต้น = กล้องภายนอกตัวแรกที่เจอ คือเบอร์ที่ไม่ใช่ 0 ถ้ามี)"""
+    print("กำลังหากล้องที่ต่ออยู่ ...", flush=True)
+    found = []
+    for i in range(CAMERA_SCAN_MAX):
+        if _probe_camera(i):
+            found.append(i)
+            print(f"  พบกล้องเบอร์ {i}" + ("  (มักเป็นกล้องในโน้ตบุ๊ก)" if i == 0 else ""), flush=True)
+    if not found:
+        print("  ไม่พบกล้อง — จะลองเบอร์ 0", flush=True)
+        return "0"
+    default = next((i for i in found if i != 0), found[0])
+    try:
+        ans = input(f"เลือกเบอร์กล้อง (กด Enter = {default}): ").strip()
+    except (EOFError, KeyboardInterrupt):
+        return str(default)
+    return ans if ans.isdigit() else str(default)
+
+
 def cmd_record(a) -> int:
     import squat_detector as sd
     if (not a.name or not a.name.strip()) and sys.stdin is not None and sys.stdin.isatty():
@@ -538,6 +560,8 @@ def cmd_record(a) -> int:
     if not a.name or not a.name.strip():
         print("ผิดพลาด: ต้องใส่ชื่อผู้เล่นด้วย เช่น  --name สมชาย", file=sys.stderr)
         return 2
+    if getattr(a, "source", None) is None:                     # ไม่ได้ระบุ --source: ให้เลือกกล้อง (กล้องโน้ตบุ๊กมักเป็นเบอร์ 0, กล้องภายนอกมักเป็น 1+)
+        a.source = _choose_camera() if (sys.stdin is not None and sys.stdin.isatty()) else "0"
     live = a.source.isdigit()
     if live and a.headless:
         print("ผิดพลาด: --headless ใช้กับกล้องสดไม่ได้ (ไม่มีหน้าต่างให้ผู้ดูแลกด q/Enter และผู้เล่นดูภาพไม่ได้) — "
@@ -816,6 +840,11 @@ def rep_explanation(rep: dict, th: dict | None = None, pen_ids=JUDGED) -> dict:
                 over = isinstance(thr_i, (int, float)) and ki > thr_i
                 parts.append(f"เข่าเคลื่อนเข้าด้านในต่อเนื่องสูงสุด {ki * 100:.1f} ซม."
                              + (f" (เกณฑ์ไม่เกิน {thr_i * 100:.0f} ซม.{' — เกินเกณฑ์' if over else ''})" if isinstance(thr_i, (int, float)) else ""))
+            if (chk.get(5) or {}).get("ok") is False:           # ตัดสินว่าผิดแต่ไม่มีตัวเลขเดี่ยวเกินเกณฑ์ (ตัวตัดสินรวมหลายตัววัดก่อนกรองความต่อเนื่อง)
+                r_over = isinstance(kr, (int, float)) and isinstance(thr_r, (int, float)) and kr > thr_r
+                i_over = isinstance(ki, (int, float)) and isinstance(thr_i, (int, float)) and ki > thr_i
+                if not (r_over or i_over):
+                    parts.append("เกินเกณฑ์เป็นช่วงสั้นๆ จากหลายตัววัดรวมกัน (ตัวเลขแต่ละตัวไม่เกินเกณฑ์เดี่ยวๆ)")
             trainer.append(("info", "วัดได้ เข่า: " + "; ".join(parts)))
             continue
         if not isinstance(v, (int, float)):
@@ -1874,7 +1903,7 @@ def build_parser() -> argparse.ArgumentParser:
     r = sub.add_parser("record", help="บันทึกวิดีโอ + ผลโปรแกรมทีละครั้ง", description="บันทึกเซสชันของผู้เล่น 1 คน: วิดีโอทั้งเซสชัน + ผลโปรแกรมทุกครั้ง "
                        "(กด q ที่หน้าต่างภาพ = จบ, Enter = นับ 1 ครั้งด้วยมือ, กด 0-5 = ท่าที่สั่งให้ทำ: 0=ถูก 1=ตื้น 2=ลึกเกิน 3=เข่าหุบ 4=เท้ากว้าง 5=เท้าแคบ — ไม่บังคับ)")
     r.add_argument("--name", required=False, help="ชื่อผู้เล่น (ใช้ตั้งชื่อโฟลเดอร์)")
-    r.add_argument("--source", default="0", help="เลขกล้อง (ค่าเริ่มต้น 0) หรือพาธคลิป .mp4 เพื่อซ้อม/ทดสอบ")
+    r.add_argument("--source", default=None, help="เลขกล้อง หรือพาธคลิป .mp4 เพื่อซ้อม/ทดสอบ (ไม่ระบุ = โปรแกรมหากล้องให้เลือก; ถ้าไม่มีหน้าต่างคอนโซล = กล้อง 0)")
     r.add_argument("--out-dir", default=STUDY_DIR, help="โฟลเดอร์เก็บเซสชัน (ค่าเริ่มต้น trainer_study/ ในโฟลเดอร์โปรเจกต์)")
     r.add_argument("--headless", action="store_true", help="ไม่เปิดหน้าต่าง (ใช้กับคลิป)")
     r.add_argument("--rotate", type=int, default=0, choices=[0, 90, 180, 270], help="หมุนภาพถ้ากล้องตะแคง")
@@ -1889,7 +1918,7 @@ def build_parser() -> argparse.ArgumentParser:
     x = sub.add_parser("export", help="ส่งเทรนเนอร์: คลิปต่อ 1 ครั้ง พร้อมข้อความที่โปรแกรมบอก + สรุป .txt (ทางหลัก)",
                        description="ตัดวิดีโอเซสชันเป็นคลิปต่อ 1 ครั้ง ใส่ข้อความของโปรแกรม (ถูก/ผิด/อธิบาย/ค่าที่วัด) ไว้ในแถบใต้ภาพ + สรุปคำอธิบาย.txt + อ่านก่อน.txt "
                                    "เป็นโฟลเดอร์ส่งเทรนเนอร์_วันเวลา และ zip (ไม่ระบุเซสชัน = ใช้ทุกเซสชันจริงใน trainer_study/ ไม่รวม _practice/)")
-    x.add_argument("sessions", nargs="*", help="โฟลเดอร์เซสชัน (หลายอันได้) — ระบุเองจะไม่ตัดเซสชันซ้ำชื่อ")
+    x.add_argument("sessions", nargs="*", help="โฟลเดอร์เซสชัน (หลายอันได้) — ระบุเองก็ตัดเซสชันซ้ำชื่อให้เหลืออันเดียวเช่นกัน")
     x.add_argument("--sessions", dest="sessions_opt", nargs="+", default=None, metavar="โฟลเดอร์", help="เลือกเซสชันเอง (แทนการเลือกอัตโนมัติ: ต่อชื่อผู้เล่นเอาอันที่ได้ครั้งมากสุด)")
     x.add_argument("--all", action="store_true", help="ใช้ทุกเซสชันจริงใน trainer_study/ (ค่าเริ่มต้นเมื่อไม่ระบุเซสชัน)")
     x.add_argument("--include-practice", action="store_true", help="รวมเซสชันซ้อม (คลิป) ด้วย — ใช้ทดสอบระบบเท่านั้น")
