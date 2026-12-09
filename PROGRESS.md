@@ -625,7 +625,7 @@ reviewer ตรวจซ้ำการแก้ของรอบ 6: ยืน�
 
 
 ## 2026-12-09 ส่วน Unity (A1-A6)
-- A1 คลิปครอบทั้งรอบ (`rep_span`, `plan_window`) ข้อความอยู่ในแถบแยกไม่ทับตัวคน; A3 `clip_ready` schema + ปิดโปรแกรมระหว่างสร้างคลิปจบ <= 1.5 วิ ไม่มี `.part` ค้าง (`--quit-wait-s`, default 0.8 วิเมื่อมี `--cmd-port` + join 0.3 วิ; ทดสอบฝั่ง Python เท่านั้น ไม่ได้จำลอง Kill)
+- A1 คลิปครอบทั้งรอบ (`rep_span`, `plan_window`) ข้อความอยู่ในแถบแยกไม่ทับตัวคน; A3 `clip_ready` schema + ปิดโปรแกรมระหว่างสร้างคลิปจบ <= 1.5 วิ ไม่มี `.part` ค้าง (`--quit-wait-s`, default 0.8 วิเมื่อมี `--cmd-port` + join 0.3 วิ + เธรดกล้องรอ <= 0.2 วิ; วัดจริง quit -> โปรเซสจบ 1.13-1.14 วิ กับแหล่งภาพไฟล์คลิป ไม่ใช่กล้องสด; Unity server.shutdown ต่อท้ายได้ <= 0.5 วิ; ทดสอบฝั่ง Python เท่านั้น ไม่ได้จำลอง Kill)
 - A4 `timing.jsonl` + `wait_s` + `clip_wait_s`; `unity_rehearsal.py` ซ้อมวงจร rep->clip_ready กับคลิปจริงไม่ใช้กล้อง (วัด ~2.6-3.5 วิ/รอบที่ผิด; หมุน 90/180/270 และ set_rotate กลางเซสชันได้ MP4 ตั้งตรง)
 - A6 `unmeasured_penalized_ids` ใน `rep`; A5 อัปเดต NOTES_FOR_UNITY.md (ตรวจกับ origin/game 68464b9: U2-U6,U9-U11 แก้แล้ว, คง U1/U7/U8, เพิ่ม N1-N5) + PROTOCOL.md
 - ยังไม่ได้ทำ: วัดภาพ mirror/`--flip-source` จากกล้องจริง, ทดสอบกับ Unity จริง/กล้องสด, วัด latency ปลายทาง

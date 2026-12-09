@@ -38,6 +38,7 @@ MODEL_PATH = Path(__file__).with_name("pose_landmarker_lite.task")
 CAM_WIDTH, CAM_HEIGHT, CAM_FPS = 1280, 720, 30   # ความละเอียดกล้อง (ลดได้ถ้าเครื่องช้า)
 PREP_S = 3.0                 # เวลาให้เข้าท่าเตรียมก่อนเริ่ม Calibrate
 LOST_RESUME_S = 0.35         # เห็นตัวครบต่อเนื่องกี่วินาทีถึงเล่นต่อหลัง LOST
+QUIT_SRC_JOIN_S = 0.2        # ตอนเกมคุมอยู่: รอเธรดกล้องปิดไม่เกินเท่านี้
 QUIT_WAIT_GAME_S = 0.8       # ตอนปิดโปรแกรมที่เกมคุมอยู่ (--cmd-port): รอคลิปที่ค้างไม่เกินเท่านี้ (Unity ฆ่าโปรเซสหลังปิดกล้อง ~3 วิ, ปิดแอป 1.5 วิ) ค่าตั้งต้น
 TURN_END_S = 8.0             # แสดง Coach card กี่วินาทีก่อนเริ่มเทิร์นใหม่อัตโนมัติ (ค่าตั้งต้นของ --turn-end-s; 0 = รอเกมสั่ง)
 WINDOW = "Form Quest"
@@ -932,7 +933,14 @@ def main(argv=None, source=None):
         app._interrupt(app.last_t, "quit")             # ปิดโปรแกรมกลางรอบ → ปิด rep_start ที่เปิดค้างด้วย rep_rejected
         if cmd_sock is not None:
             cmd_sock.close()
-        src.close()
+        game_controlled = cmd_sock is not None or bool(args.cmd_port)
+        try:
+            if game_controlled and isinstance(src, CameraSource):
+                src.close(join_timeout=QUIT_SRC_JOIN_S)   # เกมคุมอยู่: Unity ฆ่าเราภายใน ~1.5 วิ ห้ามรอเธรดกล้อง 2 วิ (เธรด daemon ปล่อยกล้องเอง)
+            else:
+                src.close()
+        except Exception:                              # noqa: BLE001  ปิดแหล่งภาพพังต้องไม่ขวางการปิดคลิป/เขียน index
+            pass
         cv2.destroyAllWindows()
         if app.recorder:
             qw = getattr(args, "quit_wait_s", None)

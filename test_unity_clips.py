@@ -18,6 +18,7 @@ os.chdir(HERE)
 import cv2                       # noqa: E402
 import numpy as np               # noqa: E402
 
+HERE_DIR = Path(__file__).resolve().parent
 import clip_recorder as cr       # noqa: E402
 import squat_criteria as sc      # noqa: E402
 import squat_detector as sd_mod   # noqa: E402
@@ -196,6 +197,48 @@ else:
     check("clip_ready failed: path=null, error เป็นข้อความ, status=failed, rep_id ถูก, wait_s มี",
           fe and fe[0]["status"] == "failed" and fe[0]["path"] is None and isinstance(fe[0]["error"], str) and fe[0]["error"] and fe[0]["wait_s"] is not None, str(fe))
     check("clip_ready failed: ลงใน timing.jsonl เป็น status failed", any(t["rep_id"] == 1 and t["status"] == "failed" for t in ur.LAST["timing"]))
+
+# ---------- วัดเวลา quit -> โปรเซสจบ จริง (subprocess: squat_detector.py กับคลิป + --cmd-port + ส่ง quit ทาง UDP ตอนมีคลิปกำลังสร้าง) ----------
+import socket
+import threading
+BAD_CLIP = HERE_DIR / "testclips" / "mendeley" / "subject_001_squat_bad_diagonal.mp4"
+if not BAD_CLIP.is_file():
+    print("[SKIP] วัดเวลาปิดทั้งโปรเซส: ไม่พบคลิป", BAD_CLIP)
+else:
+    times = []
+    for trial in range(2):
+        with tempfile.TemporaryDirectory() as cd_:
+            tmp_s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            tmp_s.bind(("127.0.0.1", 0))
+            port_ = tmp_s.getsockname()[1]
+            tmp_s.close()
+            proc = subprocess.Popen([sys.executable, "-u", str(HERE_DIR / "squat_detector.py"), "--source", str(BAD_CLIP), "--headless", "--start-now", "--auto-baseline",
+                                     "--no-turns", "--clip-style", "video", "--external-menu", "--clips-dir", cd_, "--cmd-port", str(port_)],
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, cwd=str(HERE_DIR))
+            seen = {"t": None}
+
+            def reader():
+                for raw in proc.stdout:
+                    if seen["t"] is None and b'"rep_id"' in raw and b'"annotations": [{' in raw:
+                        seen["t"] = time.perf_counter()
+                        u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                        u.sendto(b'{"cmd":"quit"}', ("127.0.0.1", port_))
+                        u.close()
+            th = threading.Thread(target=reader, daemon=True)
+            th.start()
+            try:
+                proc.wait(timeout=90)
+                t_end = time.perf_counter()
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                t_end = None
+            th.join(timeout=2)
+            if seen["t"] is not None and t_end is not None:
+                times.append(t_end - seen["t"])
+            leftovers = list(Path(cd_).glob("*.part"))
+            check(f"quit ระหว่างสร้างคลิป (รอบ {trial + 1}): ไม่มี .part ค้าง และโปรเซสจบเอง", not leftovers and t_end is not None, str(leftovers))
+    print(f"[INFO] เวลา quit -> โปรเซสจบ (แหล่งภาพ=ไฟล์คลิป, ไม่รวมกล้องสด): {', '.join(f'{x:.2f}' for x in times)} วินาที")
+    check("วัดเวลาปิดทั้งโปรเซสได้ครบ 2 รอบ และ <= 3 วิ (ค่ามั่นคงพอ; เป้าจริง ~1.5 วิ ดูค่า INFO ด้านบน)", len(times) == 2 and max(times) <= 3.0, str(times))
 
 print("\nผลรวม:", "ผ่านทั้งหมด" if ok_all else "มีข้อไม่ผ่าน")
 sys.exit(0 if ok_all else 1)

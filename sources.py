@@ -127,9 +127,9 @@ class CameraSource:
             frame, tg = self._latest
         return "ok", frame, tg - self.t0, tg
 
-    def close(self):
+    def close(self, join_timeout: float = 2.0):
         self._stop = True
-        self._thread.join(timeout=2)
+        self._thread.join(timeout=join_timeout)      # เธรดเป็น daemon: ตอนเกมคุมอยู่ (ปิดไว) ให้รอแค่สั้นๆ ไม่ค้างเวลาปิดโปรแกรม
 
 
 class SimLiveSource:
