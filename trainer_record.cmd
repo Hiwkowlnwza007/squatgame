@@ -1,6 +1,7 @@
 @echo off
 rem Form Quest - record one player session for the trainer study (see TRAINER_STUDY.md)
 rem Usage: double-click, or  trainer_record.cmd PlayerName [extra options]
+rem Stops by itself after 10 detected reps (--reps 10); then double-click trainer_export.cmd when all players are done
 cd /d "%~dp0"
 set "PY=.venv\Scripts\python.exe"
 if not exist "%PY%" (
@@ -16,7 +17,7 @@ if "%PNAME%"=="" (
   exit /b 1
 )
 shift
-"%PY%" trainer_session.py record --name "%PNAME%" %1 %2 %3 %4 %5 %6 %7 %8 %9
+"%PY%" trainer_session.py record --name "%PNAME%" --reps 10 %1 %2 %3 %4 %5 %6 %7 %8 %9
 set "RC=%ERRORLEVEL%"
 if not "%RC%"=="0" (
   echo.

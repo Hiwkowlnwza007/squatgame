@@ -36,6 +36,7 @@ VIDEO_NAME = "video.mp4"
 PARTIAL_NAME = "video_partial.mp4"  # ffmpeg พังกลางทาง: ไฟล์ที่เหลือ (ไม่ลบทิ้ง)
 QUEUE_FRAMES = 30                 # คิวเฟรมวิดีโอ (ย่อแล้ว) — เต็มแล้วกล้องสดจะทิ้งเฟรมและแจ้งเตือน
 VIDEO_WARN_EVERY_S = 5.0          # แจ้งเตือนวิดีโอทิ้งเฟรม/พังทางคอนโซลได้ไม่ถี่เกินนี้
+STOP_AFTER_REPS_S = 3.0           # --reps: ครบแล้วรอกี่วินาทีก่อนปิดเอง
 PAD_S = 0.6                       # ขยายช่วงวิดีโอของแต่ละครั้งก่อน/หลังเล็กน้อย ให้เทรนเนอร์เห็นการเริ่ม/จบท่า (ค่าตั้งต้น)
 
 # ท่าที่ "สั่งให้ทำ" (ปุ่มตัวเลขตอนบันทึก; ไม่บังคับ; ค่าค้างไว้จนกว่าจะกดเปลี่ยน)
@@ -234,7 +235,7 @@ class SessionVideo:
 # ตัวเก็บข้อมูลเซสชัน (ครอบ App เดิมของ squat_detector — ไม่แก้ตัวตรวจท่า)
 # ---------------------------------------------------------------------------
 class Recorder:
-    def __init__(self, folder: Path, player: str, source: str, argv: list, live: bool, show_result: bool = False):
+    def __init__(self, folder: Path, player: str, source: str, argv: list, live: bool, show_result: bool = False, max_reps: int = 0):
         import squat_criteria as sc
         self.sc = sc
         self.folder, self.player, self.source, self.live = Path(folder), player, source, live
@@ -242,6 +243,8 @@ class Recorder:
         self.t0: float | None = None
         self.label = 0                                     # ท่าที่สั่ง (ค้างไว้จนกด 0-5 ใหม่)
         self.pending_label = 0
+        self.max_reps = max(0, int(max_reps or 0))          # >0 = จบเซสชันเองเมื่อตรวจเจอครบกี่ครั้ง (ผู้เล่นละ 10 ครั้ง)
+        self.stop_at: float | None = None                  # เวลา (วินาทีของตัวตรวจ) ที่จะปิดเอง หลังครบจำนวนครั้ง
         self.show_result = show_result                     # False = ซ่อนผลโปรแกรมจากผู้เล่น (ผู้เล่นจะได้ไม่ปรับท่าตามคำติ — ข้อมูลเพี้ยน)
         self.presses: list[dict] = []                      # ผู้ดูแลกด Enter ทุกครั้งที่ผู้เล่น "ทำจริง" 1 ครั้ง (เวลาในวิดีโอ + ท่าที่สั่ง)
         self._warn_t, self._warn_dropped, self._warn_err = -1e9, 0, None
@@ -271,6 +274,8 @@ class Recorder:
             self.video = SessionVideo(self.folder / VIDEO_NAME, getattr(app, "fps", 30.0) or 30.0, blocking=not self.live)
         self.video.put(t - self.t0, frame)
         self._video_warn()
+        if self.stop_at is not None and t >= self.stop_at:
+            app.quit = True                                # ครบจำนวนครั้งแล้ว: ปิดเองหลังเผื่อเวลาให้เห็นข้อความ (ไฟล์ปิดสมบูรณ์ตามปกติ)
 
     def video_problem(self) -> str | None:
         v = self.video
@@ -351,6 +356,9 @@ class Recorder:
         self.reps.append(rec)
         verdict = "ถูก" if rec["correct"] else "โปรแกรมหักโทษข้อ " + ",".join(map(str, rec["penalty_ids"]))
         print(f"  [ครั้งที่ {rec['rep_id']}] บันทึกแล้ว ({verdict})", flush=True)
+        if self.max_reps and len(self.reps) >= self.max_reps and self.stop_at is None and self.app is not None:
+            self.stop_at = self.app.last_t + STOP_AFTER_REPS_S
+            print(f"  [ครบ {self.max_reps} ครั้งแล้ว — กด q หรือรอปิดเองใน {STOP_AFTER_REPS_S:g} วินาที]", flush=True)
         self.save()                                         # บันทึกทุกครั้ง: ปิดโปรแกรมกลางทางก็ไม่เสียข้อมูล
 
     # ----- บันทึกไฟล์ -----
@@ -419,6 +427,8 @@ class Recorder:
             line1, col = "ตรวจจับตัวไม่ได้ — ถอยให้เห็นทั้งตัว", (0, 0, 255)
         else:
             line1, col = "ขั้น 1/3  ยืนตรงในท่าเตรียมสควอช เท้าห่างช่วงสะโพก เห็นทั้งตัว", (0, 255, 255)
+        if self.stop_at is not None:
+            line1, col = f"ครบ {self.max_reps} ครั้งแล้ว — กด q หรือรอปิดเอง", (0, 255, 0)
         elapsed = 0.0 if self.t0 is None else max(0.0, app.last_t - self.t0)
         lab = f"ท่าที่สั่ง: {self.label} = {INSTRUCT_LABELS[self.label]}"
         T = app.tt.draw
@@ -533,7 +543,8 @@ def cmd_record(a) -> int:
         argv += ["--max-seconds", str(a.max_seconds)]
     if a.auto_baseline:
         argv.append("--auto-baseline")
-    rec = Recorder(folder, a.name.strip(), a.source, argv, live, show_result=bool(getattr(a, "show_result", False)))
+    rec = Recorder(folder, a.name.strip(), a.source, argv, live, show_result=bool(getattr(a, "show_result", False)),
+                   max_reps=int(getattr(a, "reps", 0) or 0))
     print(f"เริ่มบันทึกเซสชันของ '{a.name}' -> {folder}", flush=True)
     if not a.headless:
         print("  ขั้น 1: ยืนท่าเตรียม  ขั้น 2: ยืนนิ่งรอ Calibrate  ขั้น 3: ทำสควอชได้เลย\n"
@@ -620,6 +631,258 @@ def load_session(folder: Path) -> dict:
     data["_folder"] = folder
     data["_key"] = folder.name
     return data
+
+
+# ---------------------------------------------------------------------------
+# subcommand: export — วิดีโอต่อ 1 ครั้ง "พร้อมคำอธิบายของโปรแกรม" ให้เทรนเนอร์ 1 คนดูแล้วบอกว่าเห็นด้วยไหม (ไม่ตาบอด ไม่มีหน้าเว็บตอบ)
+# ---------------------------------------------------------------------------
+EXPORT_WARN_MB = 25.0                       # เกินนี้ส่งอีเมลไม่ได้ → แนะนำ Drive/LINE
+JUDGED = (5, 9, 11)                         # ข้อที่โปรแกรมนับโทษ (ชื่อไทยใช้ในข้อความถึงเทรนเนอร์)
+JUDGED_NAMES = {5: "เข่า", 9: "ความลึก", 11: "ระยะเท้า"}
+EXPORT_GREEN, EXPORT_RED = (60, 150, 40), (40, 40, 200)      # BGR
+
+
+def rep_explanation(rep: dict, th: dict | None = None, pen_ids=JUDGED) -> dict:
+    """ข้อความที่เทรนเนอร์เห็น แบ่ง 2 ส่วน (ทั้งในแถบใต้ภาพและไฟล์สรุป):
+    1) trainer = ผลตามเกณฑ์เทรนเนอร์ (ข้อที่นับโทษ 5/9/11 ตัดสินถูก/ผิดของโปรแกรม): ผ่าน/ไม่ผ่าน + คำอธิบายของโปรแกรม (annotations) + ค่าที่วัด
+    2) paper = ข้อสังเกตจากเกณฑ์ paper (Myer) ข้ออื่นที่โปรแกรมคำนวณ — ข้อมูลประกอบ ไม่หักคะแนน: ok=False (ความเชื่อถือ >= medium) = "พบ";
+       ok=False แต่ความเชื่อถือต่ำ = "ความเชื่อถือต่ำ" (ไม่ตีว่าผิด); ok=None = "วัดไม่ได้" (ไม่ตีว่าผิด)
+    ตั้งใจไม่ใส่: ท่าที่สั่ง (instructed), ค่า confidence ดิบ, ค่า checks ครบ 11 ข้อ, stance_ratio ตอน Calibrate"""
+    import squat_criteria as sc
+    th = th or {}
+    pen_ids = tuple(pen_ids) if pen_ids is not None else tuple(sc.NAMES_TH)
+    chk = {c.get("id"): c for c in rep.get("checks", [])}
+    ann = {a.get("check_id"): a for a in rep.get("annotations") or []}
+    correct = bool(rep.get("correct", True))
+    ok_conf = lambda c: sc.CONF_RANK.get(c.get("confidence"), 0) >= sc.CONF_RANK["medium"]
+    trainer, wrong_names = [], []
+    for cid in sorted(pen_ids):
+        c, nm = chk.get(cid), f"ข้อ {cid} {sc.NAMES_TH.get(cid, JUDGED_NAMES.get(cid, ''))}"
+        if c is None:
+            continue
+        a_ = ann.get(cid)
+        if c.get("ok") is True:
+            trainer.append(("ok", f"{nm}: ผ่าน"))
+        elif c.get("ok") is False and ok_conf(c):
+            wrong_names.append(nm)
+            trainer.append(("wrong", f"{nm}: ไม่ผ่าน — {(a_ or {}).get('what_wrong') or '; '.join(c.get('issues') or [])}"))
+            if (a_ or {}).get("detail"):
+                trainer.append(("detail", a_["detail"]))
+            trainer.append(("fix", "แก้: " + ((a_ or {}).get("how_to_fix") or sc.tip_for(c))))
+        elif c.get("ok") is False:
+            trainer.append(("lowconf", f"{nm}: อาจผิดแต่ความเชื่อถือต่ำ — ไม่ตัดสินว่าผิด"))
+        else:
+            trainer.append(("unmeasured", f"{nm}: โปรแกรมวัดไม่ได้ในครั้งนี้ — ไม่ตัดสินว่าผิด"))
+        if cid == 9 and isinstance(c.get("value"), (int, float)):
+            v9 = c["value"]
+            pos = f"สะโพกสูงกว่าเข่า {v9 * 100:.0f} ซม." if v9 >= 0 else f"สะโพกต่ำกว่าเข่า {-v9 * 100:.0f} ซม."
+            la, lb = th.get("depth_hip_above_knee_m"), th.get("depth_too_deep_m")
+            rule = (f" (ยอมรับ: สูงกว่าเข่าไม่เกิน {la * 100:.0f} ซม. / ต่ำกว่าเข่าไม่เกิน {lb * 100:.0f} ซม.)"
+                    if isinstance(la, (int, float)) and isinstance(lb, (int, float)) else "")
+            trainer.append(("info", f"วัดได้ ความลึก: {pos}{rule}"))
+        if cid == 11 and isinstance(c.get("value"), (int, float)):
+            lo, hi = th.get("stance_ratio_min"), th.get("stance_ratio_max")
+            rule = f" (ยอมรับ {lo:.2f}-{hi:.2f})" if isinstance(lo, (int, float)) and isinstance(hi, (int, float)) else ""
+            trainer.append(("info", f"วัดได้ ระยะเท้า: ข้อเท้าห่างกัน {c['value']:.2f} เท่าของความกว้างไหล่{rule}"))
+    paper, paper_wrong, paper_unsure = [], [], []
+    for cid in sorted(chk):
+        if cid in pen_ids:
+            continue
+        c, nm = chk[cid], f"ข้อ {cid} {sc.NAMES_TH.get(cid, '')}"
+        if c.get("ok") is False and ok_conf(c):
+            paper_wrong.append(nm)
+            paper.append(("wrong", f"{nm}: {'; '.join(c.get('issues') or []) or 'ผิดเกณฑ์'}"))
+            paper.append(("fix", "แก้: " + sc.tip_for(c)))
+        elif c.get("ok") is False:
+            paper_unsure.append(nm)
+            paper.append(("lowconf", f"{nm}: ความเชื่อถือต่ำ ({'; '.join(c.get('issues') or [])}) — ไม่ตีว่าผิด"))
+        elif c.get("ok") is None:
+            paper_unsure.append(nm)
+            paper.append(("unmeasured", f"{nm}: วัดไม่ได้ — ไม่ตีว่าผิด"))
+    if not paper_wrong:
+        paper.insert(0, ("info", "ไม่พบจุดผิดตามเกณฑ์ paper"))
+    headline = ("โปรแกรมบอกว่า: ถูก — ผ่านทั้ง 3 ข้อ (เข่า / ความลึก / ระยะเท้า)" if correct
+                else "โปรแกรมบอกว่า: ผิด — " + (", ".join(wrong_names) if wrong_names else "มีข้อที่ผิด"))
+    return {"correct": correct, "headline": headline, "trainer": trainer, "paper": paper,
+            "paper_wrong": paper_wrong, "paper_unsure": paper_unsure}
+
+
+def _even(n: int) -> int:
+    return n + (n % 2)
+
+
+def _build_strip(width: int, player: str, rep_id: int, ex: dict):
+    """แถบข้อความใต้ภาพ (พื้นเข้ม ฟอนต์ไทยแบบเดียวกับคลิปรีเพลย์) — ไม่ทับภาพคน
+    ผลตามเกณฑ์เทรนเนอร์เด่น (แถบสีเขียว/แดง + รายละเอียด) ตามด้วยข้อสังเกต paper แบบย่อ (รายละเอียดเต็มอยู่ใน สรุปคำอธิบาย.txt)"""
+    import cv2
+    import clip_recorder as cr
+    cap_size = int(min(30, max(17, width / 22)))
+    f_cap, f_title, f_small = cr._font(cap_size), cr._font(cap_size + 3), cr._font(max(15, cap_size - 3))
+    colors = {"wrong": (90, 90, 255), "detail": (0, 220, 255), "fix": (255, 255, 255), "info": (200, 200, 200),
+              "ok": (120, 220, 120), "lowconf": (160, 160, 160), "unmeasured": (160, 160, 160)}
+    pad_l = 12
+    title = cr._wrap(f"ผู้เล่น {player} · ครั้งที่ {rep_id}", f_title, width - 2 * pad_l)
+    band_lines = cr._wrap(ex["headline"], f_title, width - 2 * pad_l - 48)
+    body = [(f_cap, colors[k], ln) for k, t in ex["trainer"] for ln in cr._wrap(t, f_cap, width - 2 * pad_l)]
+    ptxt = ("ข้อสังเกตจากเกณฑ์ paper (ข้อมูลประกอบ ไม่หักคะแนน): "
+            + ("พบ " + "; ".join(ex["paper_wrong"]) if ex["paper_wrong"] else "ไม่พบจุดผิดตามเกณฑ์ paper")
+            + (f" | วัดไม่ได้/ความเชื่อถือต่ำ: {len(ex['paper_unsure'])} ข้อ" if ex["paper_unsure"] else ""))
+    plines = [(f_small, (255, 200, 120) if ex["paper_wrong"] else (170, 170, 170), ln) for ln in cr._wrap(ptxt, f_small, width - 2 * pad_l)]
+    lh_t, lh_c, lh_s = int(f_title.size * 1.45), int(f_cap.size * 1.4), int(f_small.size * 1.4)
+    band_h = lh_t * len(band_lines) + 10
+    h = _even(8 + lh_t * len(title) + band_h + 8 + lh_c * len(body) + 12 + lh_s * len(plines) + 10)
+    st = np.full((h, width, 3), (30, 30, 30), np.uint8)
+    y = 8 + lh_t * len(title)
+    cv2.rectangle(st, (0, y), (width, y + band_h), EXPORT_GREEN if ex["correct"] else EXPORT_RED, -1)
+    cx, cy = pad_l + 18, y + band_h // 2                  # เครื่องหมายถูก/ผิดวาดเอง (ฟอนต์ไม่มีสัญลักษณ์ ✔ ✘ แน่นอน)
+    if ex["correct"]:
+        cv2.polylines(st, [np.array([[cx - 12, cy], [cx - 3, cy + 10], [cx + 14, cy - 11]], np.int32)], False, (255, 255, 255), 5, cv2.LINE_AA)
+    else:
+        cv2.line(st, (cx - 11, cy - 11), (cx + 11, cy + 11), (255, 255, 255), 5, cv2.LINE_AA)
+        cv2.line(st, (cx - 11, cy + 11), (cx + 11, cy - 11), (255, 255, 255), 5, cv2.LINE_AA)
+    cv2.line(st, (pad_l, y + band_h + 8 + lh_c * len(body) + 5), (width - pad_l, y + band_h + 8 + lh_c * len(body) + 5), (90, 90, 90), 1)
+    tx = cr._Texts()
+    for i, t in enumerate(title):
+        tx.add(t, (pad_l, 8 + i * lh_t), f_title, (255, 255, 255))
+    for i, t in enumerate(band_lines):
+        tx.add(t, (pad_l + 44, y + 5 + i * lh_t), f_title, (255, 255, 255))
+    for i, (f, c, t) in enumerate(body):
+        tx.add(t, (pad_l, y + band_h + 8 + i * lh_c), f, c)
+    for i, (f, c, t) in enumerate(plines):
+        tx.add(t, (pad_l, y + band_h + 8 + lh_c * len(body) + 12 + i * lh_s), f, c)
+    tx.flush(st)
+    return st
+
+
+def _export_clip(src: Path, fps: float, start_s: float, end_s: float, strip_fn, out_path: Path) -> int:
+    """ตัดช่วง [start_s, end_s] จากวิดีโอเซสชัน (ภาพดิบ) ต่อแถบข้อความใต้ภาพ เขียน H.264 yuv420p +faststart คืนจำนวนเฟรม"""
+    import cv2
+    import clip_recorder as cr
+    cap = cv2.VideoCapture(str(src))
+    try:
+        i0 = max(0, int(round(start_s * fps)))
+        i1 = int(round(end_s * fps))
+        cap.set(cv2.CAP_PROP_POS_FRAMES, i0)
+        first = None
+        frames = []
+        for _ in range(i0, i1 + 1):
+            ok, fr = cap.read()
+            if not ok:
+                break
+            frames.append(fr)
+        if not frames:
+            return 0
+        h, w = frames[0].shape[:2]
+        w2, h2 = _even(w), _even(h)
+        strip = strip_fn(w2)
+
+        def gen():
+            for fr in frames:
+                if (w2, h2) != (w, h):
+                    fr = cv2.copyMakeBorder(fr, 0, h2 - h, 0, w2 - w, cv2.BORDER_CONSTANT)
+                yield np.vstack([fr, strip])
+        return cr.write_mp4(str(out_path), gen(), float(fps), (w2, h2 + strip.shape[0]))
+    finally:
+        cap.release()
+
+
+def _folder_size_mb(path: Path) -> float:
+    return sum(f.stat().st_size for f in path.rglob("*") if f.is_file()) / 1e6
+
+
+EXPORT_README = """สำหรับเทรนเนอร์ — ขอบคุณที่ช่วยดูครับ/ค่ะ
+
+ในโฟลเดอร์นี้มี:
+  - โฟลเดอร์ "คนที่1_...", "คนที่2_..." = ผู้เล่นแต่ละคน ข้างในเป็นคลิป "ครั้งที่01.mp4" ... (1 คลิป = สควอช 1 ครั้ง)
+  - "สรุปคำอธิบาย.txt" = รายการทุกคลิป พร้อมสิ่งที่โปรแกรมบอก และช่องให้เขียนความเห็น
+
+วิธีดู (ประมาณ 15-20 นาที):
+  1) เปิดคลิปทีละอัน (เล่นได้ทั้งคอมและมือถือ) ใต้ภาพมีข้อความของโปรแกรม 2 ส่วน
+       ส่วนแรก = ผลตามเกณฑ์ของท่านที่ใช้ตัดสินในเกม (เข่า / ความลึก / ระยะเท้า): ถูก/ผิด ผิดตรงไหน วัดได้เท่าไร
+       ส่วนที่สอง = ข้อสังเกตจากเกณฑ์ใน paper (Myer et al.) ที่โปรแกรมวัดไว้เป็นข้อมูลประกอบ ไม่หักคะแนนในเกม
+       ช่วยบอกว่าส่วนที่สองจริงไหม เผื่อเราจะนำมาใช้ตัดสินในเกมด้วย (รายละเอียดเต็มอยู่ใน สรุปคำอธิบาย.txt)
+  2) ดูว่าคุณเห็นด้วยกับโปรแกรมไหม
+       - เกณฑ์ของท่าน: โปรแกรมบอกว่าผิด ผิดจริงไหม (ถ้าไม่ใช่ บอกว่าที่ถูกคืออะไรและทำไม); โปรแกรมบอกว่าถูก ถูกจริงไหม (ช่วยดูครั้งที่ถูกด้วย)
+       - ข้อสังเกต paper: ใช่ / ไม่ใช่ / ไม่แน่ใจ
+  3) ตอบกลับเป็นข้อความ / ไฟล์ "สรุปคำอธิบาย.txt" ที่เขียนความเห็นแล้ว / ข้อความในแชต — อะไรก็ได้ที่สะดวก
+     (ระบุชื่อคลิปด้วย เช่น "คนที่2 ครั้งที่05 ผิดจริง เพราะ ...")
+
+หมายเหตุ:
+  - เกณฑ์ที่ใช้ตัดสินถูก/ผิดในเกมมี 3 ข้อ: เข่า (หุบเข้าด้านใน) / ความลึก (ต้นขาขนานพื้น ไม่ตื้นและไม่ลึกเกิน) / ระยะเท้า (ประมาณช่วงสะโพก ไม่เกินหัวไหล่)
+  - ตัวเลขเป็นค่าประมาณจากกล้องตัวเดียว อาจคลาดได้
+  - ข้อความแนะนำ ("แก้: ...") และคำอธิบายเป็นร่างที่ยังไม่ผ่านผู้รู้ — ช่วยตรวจถ้อยคำด้วยถ้าเห็นว่าไม่ถูก
+  - ข้อที่โปรแกรมวัดไม่ได้ หรือความเชื่อถือต่ำ จะเขียนแยกไว้ ไม่ตีว่าผิด
+
+คลิปมีใบหน้าผู้เล่น (ผู้เล่นยินยอมให้ดูเพื่อการศึกษานี้เท่านั้น) — กรุณาอย่าเผยแพร่ต่อ
+"""
+
+
+def cmd_export(a) -> int:
+    folders = find_sessions(a.sessions, a.all or not a.sessions, a.study_dir, getattr(a, "include_practice", False))
+    sessions = [load_session(f) for f in folders]
+    out = Path(a.out) if a.out else Path(a.study_dir) / f"ส่งเทรนเนอร์_{datetime.now():%Y%m%d_%H%M%S}"
+    if out.exists() and any(out.iterdir()):
+        print(f"ผิดพลาด: โฟลเดอร์ปลายทาง {out} มีไฟล์อยู่แล้ว — ระบุ --out ชื่ออื่น", file=sys.stderr)
+        return 2
+    out.mkdir(parents=True, exist_ok=True)
+    summary = ["สรุปคำอธิบาย — ผลที่โปรแกรมบอกในแต่ละครั้ง (ใช้ประกอบการดูคลิป)",
+               "เติมความเห็นของคุณที่สองบรรทัดท้ายของแต่ละครั้ง (เกณฑ์เทรนเนอร์ / ข้อสังเกต paper) แล้วส่งไฟล์นี้กลับมาได้เลย", ""]
+    n_clips, n_players, rows_for_report = 0, 0, []
+    for s_ in sessions:
+        src = session_video_file(s_["_folder"])
+        if src is None or not s_["reps"]:
+            print(f"ข้าม '{s_['_key']}': {'ไม่มีวิดีโอ' if src is None else 'ไม่มีครั้งที่ตรวจเจอ'}", file=sys.stderr)
+            continue
+        vinfo = s_.get("video") or {}
+        fps = vinfo.get("fps") or 30.0
+        dur = vinfo.get("duration_s") or 0
+        spans = _rep_spans(s_, dur)
+        by_id = {r["rep_id"]: r for r in s_["reps"]}
+        n_players += 1
+        player = s_.get("player", s_["_key"])
+        pdir = out / f"คนที่{n_players}_{_safe_name(player)}"
+        pdir.mkdir(parents=True, exist_ok=True)
+        summary += ["=" * 60, f"คนที่ {n_players}: {player}  (โฟลเดอร์ {pdir.name}, {len(spans)} ครั้ง)", "=" * 60, ""]
+        for sp in spans:
+            rep = by_id[sp["rep_id"]]
+            ex = rep_explanation(rep, s_.get("th") or {}, s_.get("penalized_ids", JUDGED))
+            name = f"ครั้งที่{sp['rep_id']:02d}.mp4"
+            n = _export_clip(src, fps, sp["start"], sp["end"],
+                             lambda w, pl=player, rid=sp["rep_id"], e_=ex: _build_strip(w, pl, rid, e_), pdir / name)
+            if not n:
+                print(f"คำเตือน: ตัดคลิป {pdir.name}/{name} ไม่ได้", file=sys.stderr)
+                continue
+            n_clips += 1
+            rows_for_report.append({"player_no": n_players, "player": player, "rep_id": sp["rep_id"], "file": f"{pdir.name}/{name}",
+                                    "correct": ex["correct"], "headline": ex["headline"], "start": sp["start"], "end": sp["end"], "frames": n})
+            summary += [f"[{pdir.name}/{name}]", ex["headline"], "",
+                        "  ผลตามเกณฑ์เทรนเนอร์ (ตัดสินถูก/ผิด):"]
+            summary += ["     " + t for _k, t in ex["trainer"]]
+            summary += ["", "  ข้อสังเกตจากเกณฑ์ paper (ข้อมูลประกอบ ไม่หักคะแนนในเกม):"]
+            summary += ["     " + t for _k, t in ex["paper"]]
+            summary += ["", "  เกณฑ์เทรนเนอร์: เห็นด้วย / ไม่เห็นด้วย เพราะ ____________________________________________",
+                        "  ข้อสังเกต paper: ใช่ / ไม่ใช่ / ไม่แน่ใจ เพราะ ____________________________________________", ""]
+    if not n_clips:
+        print("ผิดพลาด: ไม่มีคลิปที่ตัดได้ (ต้องมี video.mp4 และอย่างน้อย 1 ครั้งที่ตรวจเจอ)", file=sys.stderr)
+        return 2
+    # เขียนเป็น bytes เอง (write_text บน Windows จะแปลง \n ซ้ำเป็น \r\r\n); BOM: Notepad เปิดภาษาไทยถูก
+    (out / "สรุปคำอธิบาย.txt").write_bytes(("\r\n".join(summary) + "\r\n").encode("utf-8-sig"))
+    (out / "อ่านก่อน.txt").write_bytes(EXPORT_README.replace("\n", "\r\n").encode("utf-8-sig"))
+    _write_json_atomic(out / "_รายการ.json", {"created": datetime.now().isoformat(timespec="seconds"), "clips": rows_for_report})
+    size = _folder_size_mb(out)
+    print(f"สร้างแล้ว: {out}\n  ผู้เล่น {n_players} คน, คลิป {n_clips} อัน, ขนาดรวม {size:.1f} MB")
+    zpath = None
+    if not a.no_zip:
+        zpath = Path(str(out) + ".zip")
+        with zipfile.ZipFile(zpath, "w", zipfile.ZIP_STORED) as z:            # mp4 บีบอัดแล้ว: เก็บตรงๆ (เร็ว)
+            for f in sorted(out.rglob("*")):
+                if f.is_file():
+                    z.write(f, Path(out.name) / f.relative_to(out))
+        print(f"  zip สำหรับส่ง: {zpath} ({zpath.stat().st_size / 1e6:.1f} MB)")
+    if size > EXPORT_WARN_MB:
+        print(f"คำเตือน: ขนาดรวมเกิน {EXPORT_WARN_MB:g} MB — ส่งอีเมลไม่ได้ ให้อัปโหลดขึ้น Google Drive / LINE แล้วส่งลิงก์", flush=True)
+    print("ส่งโฟลเดอร์/zip นี้ให้เทรนเนอร์ (ในคลิปมีใบหน้าผู้เล่น: ขอความยินยอมก่อน และอย่าเผยแพร่)")
+    return 0
 
 
 # ---------------------------------------------------------------------------
@@ -1334,7 +1597,7 @@ def build_parser() -> argparse.ArgumentParser:
                "  .\\.venv\\Scripts\\python.exe trainer_session.py record --name สมชาย\n  .\\.venv\\Scripts\\python.exe trainer_session.py pack --all\n"
                "  .\\.venv\\Scripts\\python.exe trainer_session.py compare --answers trainer_answers.json",
         formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = ap.add_subparsers(dest="cmd", parser_class=ThaiArgumentParser, title="คำสั่ง", metavar="record|pack|compare")
+    sub = ap.add_subparsers(dest="cmd", parser_class=ThaiArgumentParser, title="คำสั่ง", metavar="record|export|pack|compare")
     r = sub.add_parser("record", help="บันทึกวิดีโอ + ผลโปรแกรมทีละครั้ง", description="บันทึกเซสชันของผู้เล่น 1 คน: วิดีโอทั้งเซสชัน + ผลโปรแกรมทุกครั้ง "
                        "(กด q ที่หน้าต่างภาพ = จบ, Enter = นับ 1 ครั้งด้วยมือ, กด 0-5 = ท่าที่สั่งให้ทำ: 0=ถูก 1=ตื้น 2=ลึกเกิน 3=เข่าหุบ 4=เท้ากว้าง 5=เท้าแคบ — ไม่บังคับ)")
     r.add_argument("--name", required=False, help="ชื่อผู้เล่น (ใช้ตั้งชื่อโฟลเดอร์)")
@@ -1346,9 +1609,20 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--max-seconds", type=float, default=0, help="หยุดเองเมื่อครบกี่วินาที (0 = ไม่จำกัด)")
     r.add_argument("--auto-baseline", action="store_true", help="(เฉพาะคลิปซ้อม) ข้าม Calibrate สดโดยหาค่าฐานจากคลิป")
     r.add_argument("--show-result", action="store_true", help="แสดงผลโปรแกรม (PERFECT/BAD/คำแนะนำ) ให้ผู้เล่นเห็นระหว่างบันทึก (ค่าเริ่มต้น: ซ่อน)")
+    r.add_argument("--reps", type=int, default=0, help="จบเซสชันเองเมื่อตรวจเจอครบกี่ครั้ง (0 = ไม่จำกัด; trainer_record.cmd ใช้ 10)")
     r.add_argument("--yes", action="store_true", help="ไม่ต้องรอกด Enter ก่อนเปิดกล้อง")
     r.add_argument("--list-labels", action="store_true", help=argparse.SUPPRESS)
     r.set_defaults(fn=cmd_record)
+    x = sub.add_parser("export", help="ส่งเทรนเนอร์: คลิปต่อ 1 ครั้ง พร้อมข้อความที่โปรแกรมบอก + สรุป .txt (ทางหลัก)",
+                       description="ตัดวิดีโอเซสชันเป็นคลิปต่อ 1 ครั้ง ใส่ข้อความของโปรแกรม (ถูก/ผิด/อธิบาย/ค่าที่วัด) ไว้ในแถบใต้ภาพ + สรุปคำอธิบาย.txt + อ่านก่อน.txt "
+                                   "เป็นโฟลเดอร์ส่งเทรนเนอร์_วันเวลา และ zip (ไม่ระบุเซสชัน = ใช้ทุกเซสชันจริงใน trainer_study/ ไม่รวม _practice/)")
+    x.add_argument("sessions", nargs="*", help="โฟลเดอร์เซสชัน (หลายอันได้)")
+    x.add_argument("--all", action="store_true", help="ใช้ทุกเซสชันจริงใน trainer_study/ (ค่าเริ่มต้นเมื่อไม่ระบุเซสชัน)")
+    x.add_argument("--include-practice", action="store_true", help="รวมเซสชันซ้อม (คลิป) ด้วย — ใช้ทดสอบระบบเท่านั้น")
+    x.add_argument("--study-dir", default=STUDY_DIR)
+    x.add_argument("--out", default=None, help="โฟลเดอร์ปลายทาง (ค่าเริ่มต้น trainer_study/ส่งเทรนเนอร์_วันเวลา)")
+    x.add_argument("--no-zip", action="store_true", help="ไม่สร้างไฟล์ zip")
+    x.set_defaults(fn=cmd_export)
     p = sub.add_parser("pack", help="สร้างแพ็กเกจให้เทรนเนอร์ (ไม่มีผลโปรแกรม)", description="รวมวิดีโอ + หน้าเว็บแบบประเมิน (เปิดไฟล์นี้.html) "
                        "เป็นโฟลเดอร์และ zip เดียว ไฟล์ที่ส่งไม่มีผลโปรแกรมใดๆ")
     p.add_argument("sessions", nargs="*", help="โฟลเดอร์เซสชัน (หลายอันได้)")

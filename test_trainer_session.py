@@ -402,7 +402,7 @@ setTimeout(function(){
     # ---------- A) ลอนเชอร์/คำสั่ง: ไม่มี py -3.12, STUDY_DIR ไม่ขึ้นกับ cwd ----------
     docs = {n: (HERE / n).read_text(encoding="utf-8") for n in ("TRAINER_STUDY.md", "trainer_session.py")}
     check("ไม่มี 'py -3.12' ใน TRAINER_STUDY.md / trainer_session.py (เครื่องผู้ใช้ py -3.12 ไม่มี cv2) — ใช้ .\\.venv\\Scripts\\python.exe",
-          all("py -3.12" not in t for t in docs.values()) and ".\\.venv\\Scripts\\python.exe trainer_session.py" in docs["TRAINER_STUDY.md"],
+          all("py -3.12" not in t for t in docs.values()) and ".\\.venv\\Scripts\\python.exe trainer_session.py" in docs["trainer_session.py"],
           [n for n, t in docs.items() if "py -3.12" in t])
     rc, out, err = run_cli(["--help"])
     check("  --help (epilog) ใช้ .venv ไม่ใช่ py -3.12", ".venv" in out and "py -3.12" not in out)
@@ -796,6 +796,117 @@ setTimeout(function(){
                   used <= 0.5 and M2["hdr_pos"] != "sticky", (M2["hdr_pos"], M2["vwrap_h"], M2["hdr_h"], M2["inner_h"], round(used, 2)))
         else:
             print(f"[SKIP] Edge headless ไม่รับ --window-size (inner_w={M2.get('inner_w')}) ข้ามตรวจจอมือถือ")
+
+    # ---------- I) export: คลิปต่อ 1 ครั้ง + ข้อความโปรแกรม 2 ส่วน (เกณฑ์เทรนเนอร์ / paper) + --reps ----------
+    st_i = tmp / "study_export"
+    players_i = [("คนหนึ่ง", REPLAY_CLIP, ["--reps", "4"]), ("สอง bad", "testclips/mendeley/subject_001_squat_bad_diagonal.mp4", []),
+                 ("สาม", SHORT_CLIP, [])]
+    rcs = []
+    for nm, src, extra in players_i:
+        rc_i, o_i, e_i = run_cli(["record", "--name", nm, "--source", src, "--headless", "--auto-baseline", "--out-dir", str(st_i)] + extra)
+        rcs.append((rc_i, o_i))
+    sess_dirs = sorted(d for d in (st_i / ts.PRACTICE_SUBDIR).iterdir() if d.is_dir())
+    res_i = {d.name: load_results(d) for d in sess_dirs}
+    check("record --reps 4: ปิดเองเมื่อครบ (พิมพ์ 'ครบ 4 ครั้งแล้ว') และวิดีโอ/ผลบันทึกครบ", "ครบ 4 ครั้งแล้ว" in rcs[0][1]
+          and rcs[0][0] == 0 and len(next(iter(res_i.values()))["reps"]) >= 4 and next(iter(res_i.values()))["finished"], rcs[0][1][-200:])
+    all_reps = [(k, r) for k, v in res_i.items() for r in v["reps"]]
+    check("ข้อมูลทดสอบมี >= 3 'ผู้เล่น' และมีทั้งครั้งที่โปรแกรมว่าถูกและครั้งที่ถูกหักโทษ",
+          len(sess_dirs) == 3 and any(r["correct"] for _, r in all_reps) and any(not r["correct"] for _, r in all_reps), len(all_reps))
+    out_i = tmp / "ส่ง เทรนเนอร์"                              # ชื่อมีเว้นวรรค+ภาษาไทย
+    real_warn = ts.EXPORT_WARN_MB
+    ts.EXPORT_WARN_MB = 0.0001
+    rc_e, o_e, e_e = run_cli(["export", "--include-practice", "--all", "--study-dir", str(st_i), "--out", str(out_i)])
+    ts.EXPORT_WARN_MB = real_warn
+    check("export exit 0 + แสดงจำนวนคลิป/ขนาด และเตือนเมื่อเกิน 25 MB (แนะนำ Drive/LINE)",
+          rc_e == 0 and "คลิป" in o_e and "MB" in o_e and "Drive" in o_e and "LINE" in o_e, o_e[-300:] + e_e[-200:])
+    clips_i = sorted(out_i.glob("คนที่*/ครั้งที่*.mp4"))
+    expect_n = sum(len(v["reps"]) for v in res_i.values())
+    check(f"จำนวนคลิป = จำนวนครั้งที่ตรวจเจอทั้งหมด ({expect_n}) และโฟลเดอร์ผู้เล่นเป็นภาษาไทย/ชื่อมีช่องว่างใช้ได้ (คนที่2_สอง_bad)",
+          len(clips_i) == expect_n and (out_i / "คนที่2_สอง_bad").is_dir() and len({c.parent.name for c in clips_i}) == 3, (len(clips_i), expect_n))
+    summ_b = (out_i / "สรุปคำอธิบาย.txt").read_bytes()
+    summ = summ_b.decode("utf-8-sig")
+    check("สรุปคำอธิบาย.txt เป็น UTF-8 มี BOM (Notepad อ่านไทยได้) และ อ่านก่อน.txt มีอยู่", summ_b[:3] == b"\xef\xbb\xbf" and (out_i / "อ่านก่อน.txt").is_file())
+    n_a, n_b = summ.count("ผลตามเกณฑ์เทรนเนอร์ (ตัดสินถูก/ผิด):"), summ.count("ข้อสังเกตจากเกณฑ์ paper (ข้อมูลประกอบ ไม่หักคะแนนในเกม):")
+    check("สรุป.txt: ทุกครั้งมีทั้งสองส่วน + บรรทัดตอบสองช่อง (เกณฑ์เทรนเนอร์ / ข้อสังเกต paper)",
+          n_a == n_b == expect_n and summ.count("เกณฑ์เทรนเนอร์: เห็นด้วย / ไม่เห็นด้วย เพราะ") == expect_n
+          and summ.count("ข้อสังเกต paper: ใช่ / ไม่ใช่ / ไม่แน่ใจ เพราะ") == expect_n, (n_a, n_b, expect_n))
+    # ข้อความต่อครั้งตรงกับ results.json (ถูก/ผิด/ข้อที่ผิด)
+    blocks = {m_.group(1): m_.group(2) for m_ in re.finditer(r"\[([^\]]+\.mp4)\]\r?\n(.*?)(?=\r?\n\[|\Z)", summ, re.S)}
+    ok_txt, mism = True, []
+    for pi, d in enumerate(sess_dirs, 1):
+        for r in res_i[d.name]["reps"]:
+            key = f"คนที่{pi}_{ts._safe_name(res_i[d.name]['player'])}/ครั้งที่{r['rep_id']:02d}.mp4"
+            blk = blocks.get(key)
+            if blk is None:
+                ok_txt = False; mism.append(("missing", key)); continue
+            head = blk.splitlines()[0]
+            want_ok = r["correct"]
+            if ("โปรแกรมบอกว่า: ถูก" in head) != want_ok or ("โปรแกรมบอกว่า: ผิด" in head) == want_ok:
+                ok_txt = False; mism.append(("verdict", key, head))
+            for pid in r["penalty_ids"]:
+                if f"ข้อ {pid} " not in head or f"ข้อ {pid}" + " " not in blk or "ไม่ผ่าน" not in blk:
+                    ok_txt = False; mism.append(("pid", key, pid))
+            if not r["penalty_ids"] and "ไม่ผ่าน" in blk:
+                ok_txt = False; mism.append(("extra fail", key))
+    check("สรุป.txt: ผลต่อครั้ง (ถูก/ผิด/ข้อที่ผิด) ตรงกับ results.json ทุกครั้ง", ok_txt, mism[:3])
+    allowed_txt = summ + (out_i / "อ่านก่อน.txt").read_text(encoding="utf-8-sig") + json.dumps(json.loads((out_i / "_รายการ.json").read_text(encoding="utf-8")), ensure_ascii=False)
+    check("ไม่มีข้อมูลภายใน (instructed/confidence/ท่าที่สั่ง/stance_ratio/checks) ในไฟล์ข้อความที่ส่ง",
+          not any(w in allowed_txt.lower() for w in ("instructed", "confidence", "ท่าที่สั่ง", "stance_ratio", "label", "penalty_ids")), "")
+    rd = (out_i / "อ่านก่อน.txt").read_text(encoding="utf-8-sig")
+    check("อ่านก่อน.txt อธิบายสองส่วน (เกณฑ์ของท่าน / paper เป็นข้อมูลประกอบ) และว่าข้อความเป็นร่าง",
+          "ส่วนแรก = ผลตามเกณฑ์ของท่านที่ใช้ตัดสินในเกม" in rd and "ส่วนที่สอง = ข้อสังเกตจากเกณฑ์ใน paper" in rd and "ร่าง" in rd and "เผื่อเราจะนำมาใช้ตัดสินในเกมด้วย" in rd)
+    # paper: ok=None / ความเชื่อถือต่ำ ห้ามเขียนว่าผิด
+    chk_ = lambda i, ok, conf, iss=(): {"id": i, "ok": ok, "confidence": conf, "issues": list(iss), "value": None}
+    ex_syn = ts.rep_explanation({"correct": True, "annotations": [], "checks": [
+        chk_(1, None, "high"), chk_(2, False, "low", ["อกยุบ"]), chk_(3, False, "high", ["ลำตัวโน้มมาก"]), chk_(5, True, "high"),
+        chk_(9, True, "high"), chk_(11, True, "high")]}, {})
+    check("paper ข้อที่ ok=None -> 'วัดไม่ได้' ไม่ใช่ผิด; ok=False แต่ความเชื่อถือต่ำ -> ไม่ตีว่าผิด; ok=False ความเชื่อถือสูง -> พบ",
+          ex_syn["paper_wrong"] == ["ข้อ 3 ลำตัว"] and set(ex_syn["paper_unsure"]) == {"ข้อ 1 ศีรษะ", "ข้อ 2 อก"}
+          and any(k == "unmeasured" and "ข้อ 1 ศีรษะ: วัดไม่ได้" in t for k, t in ex_syn["paper"])
+          and not any(k == "wrong" and ("ข้อ 1 " in t or "ข้อ 2 " in t) for k, t in ex_syn["paper"]), ex_syn["paper"])
+    ex_none = ts.rep_explanation({"correct": True, "annotations": [], "checks": [chk_(1, True, "high"), chk_(5, True, "high"), chk_(9, True, "high"), chk_(11, True, "high")]}, {})
+    check("ไม่มีข้อ paper ผิด -> เขียน 'ไม่พบจุดผิดตามเกณฑ์ paper'", any("ไม่พบจุดผิดตามเกณฑ์ paper" in t for _k, t in ex_none["paper"]))
+    ex_un = ts.rep_explanation({"correct": True, "annotations": [], "checks": [chk_(5, None, "low"), chk_(9, True, "high"), chk_(11, True, "high")]}, {})
+    check("ข้อของเทรนเนอร์ที่วัดไม่ได้ (ok=None) -> 'วัดไม่ได้ ไม่ตัดสินว่าผิด' (ไม่ใช่ ไม่ผ่าน)",
+          any(k == "unmeasured" and "ข้อ 5" in t for k, t in ex_un["trainer"]) and not any(k == "wrong" for k, _ in ex_un["trainer"]))
+    # วิดีโอ: ภาพคนไม่ถูกบัง (แถบอยู่ใต้ภาพ) + ความสูงเพิ่ม + เล่นได้ + เวลาตรง
+    import cv2 as cv_i
+    d0, r0 = sess_dirs[0], res_i[sess_dirs[0].name]
+    src_cap = cv_i.VideoCapture(str(d0 / ts.VIDEO_NAME))
+    sw, sh, sfps = int(src_cap.get(3)), int(src_cap.get(4)), src_cap.get(cv_i.CAP_PROP_FPS)
+    spans0 = ts._rep_spans(r0 | {"_folder": d0, "_key": d0.name}, r0["video"]["duration_s"])
+    c0 = [c for c in clips_i if c.parent.name.startswith("คนที่1_")][0]
+    vc = cv_i.VideoCapture(str(c0))
+    ow, oh, on = int(vc.get(3)), int(vc.get(4)), int(vc.get(cv_i.CAP_PROP_FRAME_COUNT))
+    ok1, f1 = vc.read()
+    vc.release()
+    i0 = int(round(spans0[0]["start"] * sfps))
+    src_cap.set(cv_i.CAP_PROP_POS_FRAMES, i0)
+    ok2, g1 = src_cap.read()
+    src_cap.release()
+    top = f1[:sh, :sw].astype(int)
+    diff_top = float(np.abs(top - g1.astype(int)).mean()) if ok1 and ok2 else 999
+    strip_std = float(f1[sh:, :sw].std()) if ok1 else 0
+    check("คลิป export: เล่นได้ (cv2) กว้างเท่าวิดีโอเดิม สูงเพิ่ม (แถบใต้ภาพ) และส่วนภาพบนเหมือนเฟรมต้นฉบับ (ไม่ถูกบัง ต่างเฉลี่ย < 8/255)",
+          ok1 and ow == sw and oh > sh and diff_top < 8 and strip_std > 20, (ow, oh, sw, sh, round(diff_top, 2), round(strip_std, 1)))
+    want_frames = (spans0[0]["end"] - spans0[0]["start"]) * sfps
+    check("ความยาวคลิป = ช่วงของครั้งนั้น (ต่างไม่เกิน 3 เฟรม)", abs(on - want_frames) <= 3, (on, round(want_frames, 1)))
+    with zipfile.ZipFile(str(out_i) + ".zip") as z_i:
+        names_i = z_i.namelist()
+    check("zip มีคลิป+สรุป+อ่านก่อน ชื่อไทย/เว้นวรรคอ่านกลับได้", sum(n.endswith(".mp4") for n in names_i) == expect_n
+          and any(n.endswith("สรุปคำอธิบาย.txt") for n in names_i) and any("คนที่2_สอง_bad" in n for n in names_i))
+    # export โดยไม่มีเซสชันจริง (ไม่ใส่ --include-practice) -> ข้อความไทย ไม่พัง
+    rc_n, o_n, e_n = run_cli(["export", "--study-dir", str(st_i), "--out", str(tmp / "out_none")])
+    check("export ไม่ระบุเซสชันและมีแต่เซสชันซ้อม -> exit 2 + ข้อความไทย (ไม่รวม _practice)", rc_n == 2 and "ไม่พบเซสชัน" in e_n, e_n[-120:])
+    for nm_, must in (("trainer_export.cmd", ("export --all", "pause")), ("trainer_record.cmd", ("--reps 10", "record"))):
+        t_ = (HERE / nm_).read_text(encoding="utf-8")
+        check(f"{nm_}: ใช้ .venv + {must[0]}", ".venv" in t_ and all(m_ in t_ for m_ in must) and all(ord(ch_) < 128 for ch_ in t_))
+    # ภาพตัวอย่างให้ตรวจด้วยตา (ไม่ใช่เงื่อนไขผ่าน/ไม่ผ่าน)
+    if os.environ.get("EXPORT_SHOTS"):
+        for k_, c_ in enumerate(clips_i[:: max(1, len(clips_i) // 4)][:4]):
+            cap_ = cv_i.VideoCapture(str(c_)); cap_.set(1, int(cap_.get(7)) // 2); ok_, fr_ = cap_.read(); cap_.release()
+            if ok_:
+                cv_i.imwrite(str(Path(os.environ["EXPORT_SHOTS"]) / f"export_{k_}.png"), fr_)
 
     # ---------- 6) ไม่แตะ clips\ ของผู้ใช้ ----------
     check("ไม่ลบ/แก้ clips\\ ของผู้ใช้ (รายการไฟล์ + md5 index.json เท่าเดิม)", clips_snapshot() == clips_before and md5_of(HERE / "clips" / "index.json") == idx_md5)
