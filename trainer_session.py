@@ -1,9 +1,9 @@
-"""trainer_session.py — เครื่องมือเดียวสำหรับ "เก็บข้อมูลสควอช -> ให้เทรนเนอร์ตัดสินแบบตาบอด -> เทียบกับโปรแกรม"
+r"""trainer_session.py — เครื่องมือเดียวสำหรับ "เก็บข้อมูลสควอช -> ให้เทรนเนอร์ตัดสินแบบตาบอด -> เทียบกับโปรแกรม"
 
 ขั้นตอน (ดู TRAINER_STUDY.md):
-  1) py -3.12 trainer_session.py record --name สมชาย          บันทึกวิดีโอทั้งเซสชัน + ผลโปรแกรมทีละครั้ง
-  2) py -3.12 trainer_session.py pack --all                    สร้างแพ็กเกจให้เทรนเนอร์ (ไม่มีผลโปรแกรมอยู่ในไฟล์)
-  3) py -3.12 trainer_session.py compare --answers trainer_answers.json --all   เทียบคำตอบเทรนเนอร์กับโปรแกรม
+  1) .\.venv\Scripts\python.exe trainer_session.py record --name สมชาย          บันทึกวิดีโอทั้งเซสชัน + ผลโปรแกรมทีละครั้ง
+  2) .\.venv\Scripts\python.exe trainer_session.py pack --all                    สร้างแพ็กเกจให้เทรนเนอร์ (ไม่มีผลโปรแกรมอยู่ในไฟล์)
+  3) .\.venv\Scripts\python.exe trainer_session.py compare --answers trainer_answers.json --all   เทียบคำตอบเทรนเนอร์กับโปรแกรม
 
 หลักการ: ไม่แก้ตัวตรวจท่า (squat_criteria.py) — ใช้ App/main ของ squat_detector.py ตามเดิม แล้วเสียบ "ตัวบันทึก" ครอบ
 (เขียนวิดีโอในเธรดแยก ไม่ถ่วงลูปตรวจท่า) ผลโปรแกรมทุกครั้งถูกเก็บลง results.json ในโฟลเดอร์เซสชัน
@@ -29,9 +29,13 @@ from pathlib import Path
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-STUDY_DIR = "trainer_study"
+STUDY_DIR = str(HERE / "trainer_study")      # ไม่ขึ้นกับโฟลเดอร์ที่รันคำสั่ง
+PRACTICE_SUBDIR = "_practice"               # เซสชันซ้อม (source เป็นคลิป) ลงที่นี่ ไม่ปนกับเซสชันจริง
 RESULTS_NAME = "results.json"
 VIDEO_NAME = "video.mp4"
+PARTIAL_NAME = "video_partial.mp4"  # ffmpeg พังกลางทาง: ไฟล์ที่เหลือ (ไม่ลบทิ้ง)
+QUEUE_FRAMES = 30                 # คิวเฟรมวิดีโอ (ย่อแล้ว) — เต็มแล้วกล้องสดจะทิ้งเฟรมและแจ้งเตือน
+VIDEO_WARN_EVERY_S = 5.0          # แจ้งเตือนวิดีโอทิ้งเฟรม/พังทางคอนโซลได้ไม่ถี่เกินนี้
 PAD_S = 0.6                       # ขยายช่วงวิดีโอของแต่ละครั้งก่อน/หลังเล็กน้อย ให้เทรนเนอร์เห็นการเริ่ม/จบท่า (ค่าตั้งต้น)
 
 # ท่าที่ "สั่งให้ทำ" (ปุ่มตัวเลขตอนบันทึก; ไม่บังคับ; ค่าค้างไว้จนกว่าจะกดเปลี่ยน)
@@ -86,20 +90,32 @@ class SessionVideo:
     """เขียน H.264 (ffmpeg ของ imageio-ffmpeg) ด้วยอัตราเฟรมคงที่ — เวลาในวิดีโอ = เวลาจริงของเซสชัน
     (เฟรมที่หายถูกเติมซ้ำเฟรมล่าสุด เฟรมที่เกินถูกข้าม) จึงใช้เวลาของครั้งที่ตรวจเจอชี้ตำแหน่งในวิดีโอได้ตรงๆ"""
 
-    def __init__(self, path: Path, fps: float, blocking: bool, max_dim: int = 960):
+    def __init__(self, path: Path, fps: float, blocking: bool, max_dim: int = 960, queue_size: int = QUEUE_FRAMES):
         self.path = Path(path)
         self.vf = int(min(30, max(10, round(fps))))
         self.blocking, self.max_dim = blocking, max_dim
-        self.q: queue.Queue = queue.Queue(maxsize=120)
+        self.q: queue.Queue = queue.Queue(maxsize=queue_size)   # เฟรมถูกย่อก่อนเข้าคิว (<= 960x540) 30 เฟรม ~ 45 MB สูงสุด
         self.n_written = 0
         self.dropped = 0                  # เฟรมที่ทิ้งเพราะเธรดเขียนตามไม่ทัน (กล้องสด) — วิดีโอยังเวลาตรง แค่กระตุกขึ้น
         self.codec, self.error, self.size = "h264", None, None
+        self.partial_path: Path | None = None   # ถ้า ffmpeg พังกลางทาง: ไฟล์ที่เหลือเก็บไว้ที่นี่ (ไม่ลบ)
         self._proc, self._cv_writer = None, None
         self._part = Path(str(self.path) + ".part")
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
 
+    def _target_size(self, frame) -> tuple[int, int]:
+        h, w = frame.shape[:2]
+        if max(w, h) > self.max_dim:                       # ย่อให้ด้านยาวไม่เกิน max_dim (คลิปแนวตั้ง/แนวนอนก็ได้)
+            k = self.max_dim / max(w, h)
+            w, h = int(w * k), int(h * k)
+        return w - (w % 2), h - (h % 2)
+
     def put(self, tt: float, frame) -> None:
+        import cv2
+        tw, th = self._target_size(frame)
+        if (tw, th) != (frame.shape[1], frame.shape[0]):   # ย่อก่อนเข้าคิว: คิวไม่ถือภาพเต็มความละเอียด (และไม่ใช่บัฟเฟอร์เดียวกับตัวตรวจ)
+            frame = cv2.resize(frame, (tw, th), interpolation=cv2.INTER_AREA)
         if self.blocking:
             self.q.put((tt, frame))
         else:
@@ -110,19 +126,18 @@ class SessionVideo:
 
     def _open(self, frame) -> None:
         import cv2
-        h, w = frame.shape[:2]
-        if max(w, h) > self.max_dim:                       # ย่อให้ด้านยาวไม่เกิน max_dim (คลิปแนวตั้ง/แนวนอนก็ได้)
-            k = self.max_dim / max(w, h)
-            w, h = int(w * k), int(h * k)
-        w, h = w - (w % 2), h - (h % 2)
+        w, h = self._target_size(frame)
         self.size = (w, h)
         try:
             import imageio_ffmpeg
             cmd = [imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24",
                    "-s", f"{w}x{h}", "-r", str(self.vf), "-i", "-", "-an", "-c:v", "libx264", "-preset", "veryfast",
-                   "-crf", "24", "-threads", "2", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4",
-                   str(self._part)]
-            self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                   "-crf", "24", "-threads", "2", "-pix_fmt", "yuv420p",
+                   "-g", str(self.vf * 2), "-movflags", "+frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", str(self._part)]
+            # ffmpeg อยู่ "กลุ่มโปรเซสแยก" → Ctrl+C ที่คอนโซลไม่ฆ่า ffmpeg (ให้ Python ปิดมันเองอย่างเรียบร้อย)
+            # และใช้ fragmented mp4: ถ้าโปรแกรมถูกฆ่ากลางทางจริงๆ ไฟล์ .part ที่ได้ก็ยังเล่นได้
+            kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+            self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **kw)
         except Exception as exc:                          # noqa: BLE001  ไม่มี ffmpeg → วิดีโอที่เบราว์เซอร์อาจเล่นไม่ได้
             self.codec = "mp4v"
             self.error = f"ไม่มี imageio-ffmpeg ({type(exc).__name__}) ใช้ mp4v แทน (เบราว์เซอร์บางตัวอาจเล่นไม่ได้)"
@@ -163,6 +178,7 @@ class SessionVideo:
 
     def _close(self) -> None:
         try:
+            rc_ok = True
             if self._proc is not None:
                 try:
                     self._proc.stdin.close()
@@ -171,15 +187,39 @@ class SessionVideo:
                 err = self._proc.stderr.read()
                 rc = self._proc.wait(timeout=120)
                 if rc != 0:
+                    rc_ok = False
                     self.error = self.error or f"ffmpeg ล้มเหลว: {err[:150]!r}"
             if self._cv_writer is not None:
                 self._cv_writer.release()
-            if self._part.exists() and self.n_written > 0 and (self._proc is None or self._proc.returncode == 0):
-                os.replace(self._part, self.path)
+            if self._part.exists() and self.n_written > 0 and rc_ok:
+                self._finalize()
             elif self._part.exists():
-                self._part.unlink()
+                if self.n_written > 0:                      # ffmpeg พัง: ไม่ลบ เก็บเป็น video_partial.mp4 (fragmented ยังเล่นได้ส่วนใหญ่)
+                    self.partial_path = self.path.with_name(PARTIAL_NAME)
+                    os.replace(self._part, self.partial_path)
+                else:
+                    self._part.unlink()
         except Exception as exc:                           # noqa: BLE001
             self.error = self.error or f"ปิดวิดีโอไม่สำเร็จ: {exc}"[:200]
+
+    def _finalize(self) -> None:
+        """จบปกติ: แปลง fragmented -> mp4 ธรรมดาแบบ faststart (copy ไม่เข้ารหัสซ้ำ, เร็ว) เพื่อให้เบราว์เซอร์ทุกตัวเล่น/กรอได้ดี
+        ถ้าแปลงไม่สำเร็จ ใช้ไฟล์ fragmented ตรงๆ (ยังเล่นได้)"""
+        if self._proc is not None:
+            try:
+                import imageio_ffmpeg
+                tmp = Path(str(self.path) + ".remux")
+                r = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-loglevel", "error", "-i", str(self._part), "-c", "copy",
+                                    "-movflags", "+faststart", "-f", "mp4", str(tmp)], capture_output=True, timeout=300)
+                if r.returncode == 0 and tmp.is_file() and tmp.stat().st_size > 0:
+                    os.replace(tmp, self.path)
+                    self._part.unlink()
+                    return
+                if tmp.exists():
+                    tmp.unlink()
+            except Exception:                              # noqa: BLE001
+                pass
+        os.replace(self._part, self.path)
 
     def finish(self) -> None:
         self.q.put(None)
@@ -194,7 +234,7 @@ class SessionVideo:
 # ตัวเก็บข้อมูลเซสชัน (ครอบ App เดิมของ squat_detector — ไม่แก้ตัวตรวจท่า)
 # ---------------------------------------------------------------------------
 class Recorder:
-    def __init__(self, folder: Path, player: str, source: str, argv: list, live: bool):
+    def __init__(self, folder: Path, player: str, source: str, argv: list, live: bool, show_result: bool = False):
         import squat_criteria as sc
         self.sc = sc
         self.folder, self.player, self.source, self.live = Path(folder), player, source, live
@@ -202,6 +242,9 @@ class Recorder:
         self.t0: float | None = None
         self.label = 0                                     # ท่าที่สั่ง (ค้างไว้จนกด 0-5 ใหม่)
         self.pending_label = 0
+        self.show_result = show_result                     # False = ซ่อนผลโปรแกรมจากผู้เล่น (ผู้เล่นจะได้ไม่ปรับท่าตามคำติ — ข้อมูลเพี้ยน)
+        self.presses: list[dict] = []                      # ผู้ดูแลกด Enter ทุกครั้งที่ผู้เล่น "ทำจริง" 1 ครั้ง (เวลาในวิดีโอ + ท่าที่สั่ง)
+        self._warn_t, self._warn_dropped, self._warn_err = -1e9, 0, None
         self.reps: list[dict] = []
         self.rejected: list[dict] = []
         self.events: list[dict] = []                       # เหตุการณ์สำคัญ (tracking_lost ฯลฯ)
@@ -227,6 +270,49 @@ class Recorder:
         if self.video is None:
             self.video = SessionVideo(self.folder / VIDEO_NAME, getattr(app, "fps", 30.0) or 30.0, blocking=not self.live)
         self.video.put(t - self.t0, frame)
+        self._video_warn()
+
+    def video_problem(self) -> str | None:
+        v = self.video
+        if v is None:
+            return None
+        if v.error:
+            return f"วิดีโอมีปัญหา: {v.error[:70]}"
+        if v.dropped:
+            return f"วิดีโอมีปัญหา: ทิ้ง {v.dropped} เฟรม"
+        return None
+
+    def _video_warn(self) -> None:
+        """ทิ้งเฟรม/เขียนวิดีโอพัง → เตือนทางคอนโซล (ไม่ถี่เกิน VIDEO_WARN_EVERY_S) ส่วนแถบบนจอแสดงตลอด"""
+        v = self.video
+        now = time.monotonic()
+        if v is None or now - self._warn_t < VIDEO_WARN_EVERY_S:
+            return
+        if (v.dropped and v.dropped != self._warn_dropped) or (v.error and v.error != self._warn_err):
+            self._warn_t, self._warn_dropped, self._warn_err = now, v.dropped, v.error
+            print(f"  [คำเตือนวิดีโอ] {self.video_problem()} (ผลตรวจท่ายังบันทึกครบ)", file=sys.stderr, flush=True)
+
+    # ----- ปุ่ม -----
+    def handle_key(self, key: int) -> bool:
+        """คืน True = ปุ่มนี้ใช้แล้ว ห้ามส่งต่อให้ตัวตรวจท่า (Space = พักตัวตรวจ ซึ่งทำให้ครั้งที่ทำระหว่างพักหายไป)"""
+        if ord("0") <= key <= ord("9"):
+            self.set_label(key - ord("0"))
+            return False
+        if key in (13, 10):
+            self.press_rep()
+            return True
+        if key == ord(" "):
+            print("  [Space ถูกปิดไว้ตอนบันทึก: ไม่พักตัวตรวจ (กดนับครั้งด้วย Enter)]", flush=True)
+            return True
+        return False
+
+    def press_rep(self) -> None:
+        if self.t0 is None or self.app is None:
+            return
+        t = round(max(0.0, self.app.last_t - self.t0), 3)
+        self.presses.append({"t": t, "label": self.label})
+        print(f"  [กด Enter: นับด้วยมือครั้งที่ {len(self.presses)} ที่ {t:.1f} วิ]", flush=True)
+        self.save()
 
     # ----- เหตุการณ์จากตัวตรวจท่า -----
     def on_event(self, ev: dict) -> None:
@@ -274,7 +360,11 @@ class Recorder:
         return {
             "format": "trainer_session/1", "player": self.player, "created": self.created, "finished": final,
             "commit": self.commit, "source": self.source, "live_camera": self.live, "argv": self.argv,
-            "video": {"file": VIDEO_NAME if (v is not None and v.n_written) else None,
+            "session_kind": "live" if self.live else "practice",
+            "show_result": self.show_result,
+            "presses": self.presses,
+            "video": {"file": VIDEO_NAME if (v is not None and v.n_written and v.partial_path is None) else None,
+                      "partial_file": None if v is None or v.partial_path is None else v.partial_path.name,
                       "fps": None if v is None else v.vf,
                       "size": None if v is None or v.size is None else list(v.size),
                       "duration_s": None if v is None else round(v.duration_s, 3),
@@ -316,9 +406,11 @@ class Recorder:
         """ต่อแถบข้อความใต้ภาพ (ไม่ทับภาพ/ข้อความของตัวตรวจท่า) บอกผู้เล่นว่าอยู่ขั้นไหน"""
         import cv2
         h, w = disp.shape[:2]
-        strip = np.zeros((104, w, 3), np.uint8)
+        strip = np.zeros((136, w, 3), np.uint8)
         st = app.state
-        if st == "PLAY":
+        if st == "PAUSED":
+            line1, col = "หยุดชั่วคราว (ตัวตรวจพักอยู่ ครั้งที่ทำตอนนี้ไม่ถูกนับ)", (0, 165, 255)
+        elif st == "PLAY":
             n = app.tracker.rep_count
             line1, col = f"ขั้น 3/3  ทำได้เลย!  ครั้งที่ {n + 1}", (0, 255, 0)
         elif st == "CALIBRATE":
@@ -331,8 +423,11 @@ class Recorder:
         lab = f"ท่าที่สั่ง: {self.label} = {INSTRUCT_LABELS[self.label]}"
         T = app.tt.draw
         T(strip, line1, (12, 6), 26, col)
-        T(strip, f"{lab}    (กด 0-5 เปลี่ยน)", (12, 40), 22, (255, 255, 255))
+        T(strip, f"{lab}    (กด 0-5 เปลี่ยน)    นับด้วยมือ {len(self.presses)} ครั้ง (กด Enter ทุกครั้งที่ผู้เล่นทำ 1 ครั้ง)", (12, 40), 22, (255, 255, 255))
         T(strip, f"● REC {int(elapsed // 60):02d}:{int(elapsed % 60):02d}   กด q = จบเซสชัน   c = Calibrate ใหม่", (12, 72), 20, (80, 80, 255))
+        prob = self.video_problem()
+        if prob:
+            T(strip, "⚠ " + prob, (12, 102), 22, (0, 0, 255))
         return cv2.vconcat([disp, strip])
 
 
@@ -359,11 +454,19 @@ def _make_rec_app(base_cls, rec: Recorder):
             return super().step(frame, raw, t, t_grab)
 
         def draw(self, frame, raw, ctrl, t):
-            return rec.compose(super().draw(frame, raw, ctrl, t), self)
+            if rec.show_result:
+                return rec.compose(super().draw(frame, raw, ctrl, t), self)
+            # ซ่อนผลโปรแกรม (PERFECT/GOOD/BAD, คำแนะนำ, เส้นแดงเตือนสด) จากผู้เล่น: ปิดชั่วคราวตอนวาดเท่านั้น ไม่กระทบการตัดสิน
+            saved = (self.last_rep, self.live)
+            self.last_rep, self.live = None, {}
+            try:
+                disp = super().draw(frame, raw, ctrl, t)
+            finally:
+                self.last_rep, self.live = saved
+            return rec.compose(disp, self)
 
         def on_key(self, key):
-            if ord("0") <= key <= ord("9"):
-                rec.set_label(key - ord("0"))
+            return rec.handle_key(key)
     return RecApp
 
 
@@ -392,7 +495,20 @@ def cmd_record(a) -> int:
         print("ผิดพลาด: ต้องใส่ชื่อผู้เล่นด้วย เช่น  --name สมชาย", file=sys.stderr)
         return 2
     live = a.source.isdigit()
+    if live and a.headless:
+        print("ผิดพลาด: --headless ใช้กับกล้องสดไม่ได้ (ไม่มีหน้าต่างให้ผู้ดูแลกด q/Enter และผู้เล่นดูภาพไม่ได้) — "
+              "ใช้ --headless เฉพาะกับ --source <ไฟล์คลิป>", file=sys.stderr)
+        return 2
     if live:
+        if not getattr(a, "yes", False):
+            print(f"จะเปิดกล้อง {a.source} — กด Enter เพื่อเริ่ม (Ctrl+C ยกเลิก)", flush=True)
+            try:
+                input()
+            except EOFError:
+                pass
+            except KeyboardInterrupt:
+                print("\nยกเลิกแล้ว (ยังไม่ได้เปิดกล้อง)")
+                return 130
         print(f"กำลังตรวจกล้องหมายเลข {a.source} ...", flush=True)
         if not _probe_camera(int(a.source)):
             print(f"ผิดพลาด: เปิดกล้องหมายเลข {a.source} ไม่ได้ — ลองเสียบกล้องใหม่/ปิดโปรแกรมอื่นที่ใช้กล้อง/ลอง --source 1\n"
@@ -401,7 +517,10 @@ def cmd_record(a) -> int:
     elif not Path(a.source).is_file():
         print(f"ผิดพลาด: ไม่พบไฟล์คลิป {a.source}", file=sys.stderr)
         return 2
-    folder = Path(a.out_dir) / f"{_safe_name(a.name)}_{datetime.now():%Y%m%d_%H%M%S}"
+    base_dir = Path(a.out_dir) if live else Path(a.out_dir) / PRACTICE_SUBDIR   # ซ้อมกับคลิป -> _practice/ (ไม่ปนกับข้อมูลจริง)
+    folder = base_dir / f"{_safe_name(a.name)}_{datetime.now():%Y%m%d_%H%M%S}"
+    if not live:
+        print(f"(source เป็นคลิป = เซสชันซ้อม เก็บที่ {base_dir} — pack --all จะไม่รวม)", flush=True)
     argv = ["--source", a.source, "--no-clips", "--no-turns", "--start-now", "--external-menu", "--quiet",
             "--clips-dir", str(folder / "_unused_clips")]          # --no-clips = ไม่แตะโฟลเดอร์ clips\ ของผู้ใช้
     if a.headless:
@@ -414,11 +533,12 @@ def cmd_record(a) -> int:
         argv += ["--max-seconds", str(a.max_seconds)]
     if a.auto_baseline:
         argv.append("--auto-baseline")
-    rec = Recorder(folder, a.name.strip(), a.source, argv, live)
+    rec = Recorder(folder, a.name.strip(), a.source, argv, live, show_result=bool(getattr(a, "show_result", False)))
     print(f"เริ่มบันทึกเซสชันของ '{a.name}' -> {folder}", flush=True)
     if not a.headless:
-        print("  ขั้น 1: ยืนท่าเตรียม  ขั้น 2: ยืนนิ่งรอ Calibrate  ขั้น 3: ทำสควอชได้เลย   (กด q ที่หน้าต่างภาพ = จบ, 0-5 = ท่าที่สั่ง)",
-              flush=True)
+        print("  ขั้น 1: ยืนท่าเตรียม  ขั้น 2: ยืนนิ่งรอ Calibrate  ขั้น 3: ทำสควอชได้เลย\n"
+              "  ผู้ดูแล: กด Enter ทุกครั้งที่ผู้เล่นทำสควอช 1 ครั้ง (ใช้เทียบกับที่โปรแกรมนับได้) | 0-5 = ท่าที่สั่ง | "
+              "จบเซสชัน: กด q ที่หน้าต่างภาพ (วิธีหลัก) — Ctrl+C ก็ได้ ไฟล์ไม่เสีย | Space ถูกปิดไว้", flush=True)
     orig_app = sd.App
     sd.App = _make_rec_app(orig_app, rec)
     rc = 0
@@ -434,7 +554,10 @@ def cmd_record(a) -> int:
         sd.App = orig_app
         rec.finish()
     r = rec.build(True)
-    print(f"\nจบเซสชัน: บันทึก {len(rec.reps)} ครั้ง, วิดีโอ {r['video']['duration_s']} วินาที  -> {folder}", flush=True)
+    print(f"\nจบเซสชัน: โปรแกรมนับได้ {len(rec.reps)} ครั้ง, ผู้ดูแลกด Enter {len(rec.presses)} ครั้ง, "
+          f"วิดีโอ {r['video']['duration_s']} วินาที  -> {folder}", flush=True)
+    if rec.video is not None and rec.video.partial_path is not None:
+        print(f"คำเตือน: ffmpeg ล้มเหลวกลางทาง เก็บไฟล์ที่ได้ไว้ที่ {rec.video.partial_path.name} (ไม่ลบ)", file=sys.stderr)
     if not rec.calib["calibrated"]:
         why = " (ค้างที่ด่านระยะเท้า: ยืนกว้าง/ชิดเกินไป)" if rec.calib["stance_blocked"] else ""
         print(f"คำเตือน: ไม่เคย Calibrate สำเร็จ{why} — จะไม่มีข้อมูลรายครั้ง", file=sys.stderr)
@@ -446,12 +569,24 @@ def cmd_record(a) -> int:
 # ---------------------------------------------------------------------------
 # อ่านเซสชัน
 # ---------------------------------------------------------------------------
-def find_sessions(paths: list[str], use_all: bool, study_dir: str) -> list[Path]:
+def _is_practice(folder: Path) -> bool:
+    try:
+        return json.loads((folder / RESULTS_NAME).read_text(encoding="utf-8")).get("session_kind") == "practice"
+    except (OSError, ValueError):
+        return False
+
+
+def find_sessions(paths: list[str], use_all: bool, study_dir: str, include_practice: bool = False) -> list[Path]:
+    """--all = เซสชันจริงใน trainer_study/ เท่านั้น (ไม่รวม _practice/ และเซสชันที่ source เป็นคลิป) เว้นแต่ --include-practice"""
     out: list[Path] = []
     if use_all:
         base = Path(study_dir)
         if base.is_dir():
             out += sorted(p for p in base.iterdir() if (p / RESULTS_NAME).is_file())
+            if include_practice and (base / PRACTICE_SUBDIR).is_dir():
+                out += sorted(p for p in (base / PRACTICE_SUBDIR).iterdir() if (p / RESULTS_NAME).is_file())
+            if not include_practice:
+                out = [p for p in out if not _is_practice(p)]
     for p in paths:
         pp = Path(p)
         if (pp / RESULTS_NAME).is_file():
@@ -464,8 +599,17 @@ def find_sessions(paths: list[str], use_all: bool, study_dir: str) -> list[Path]
             seen.add(str(p.resolve()))
             uniq.append(p)
     if not uniq:
-        raise SystemExit("ผิดพลาด: ไม่พบเซสชัน — ระบุโฟลเดอร์เซสชัน หรือใช้ --all (ค้นใน trainer_study/)")
+        raise SystemExit("ผิดพลาด: ไม่พบเซสชัน — ระบุโฟลเดอร์เซสชัน หรือใช้ --all (ค้นใน trainer_study/ เฉพาะเซสชันจริง; "
+                         "เซสชันซ้อมอยู่ใน trainer_study/_practice/ ใช้ --include-practice ถ้าต้องการ)")
     return uniq
+
+
+def session_video_file(folder: Path) -> Path | None:
+    """video.mp4 > video_partial.mp4 > video.mp4.part (กรณีโปรแกรมถูกฆ่ากลางทาง — fragmented ยังเล่นได้)"""
+    for n in (VIDEO_NAME, PARTIAL_NAME, VIDEO_NAME + ".part"):
+        if (folder / n).is_file() and (folder / n).stat().st_size > 0:
+            return folder / n
+    return None
 
 
 def load_session(folder: Path) -> dict:
@@ -484,40 +628,74 @@ def load_session(folder: Path) -> dict:
 PACK_ALLOWED_REP_KEYS = ("rep_id", "start", "end")
 
 
-def build_pack_data(sessions: list[dict], videos: list[str]) -> dict:
+def _rep_spans(s: dict, dur: float) -> list[dict]:
+    """ช่วงวิดีโอของแต่ละครั้ง = ช่วงจริง ± PAD_S แต่ไม่ล้ำเข้าครั้งถัดไป (รอยต่อ = กึ่งกลางระหว่างจบครั้งก่อน/เริ่มครั้งถัดไป)"""
+    t0 = s.get("t0") or 0.0
+    items = []
+    for r in s["reps"]:
+        ts, te = r.get("t_start_s"), r.get("t_end_s")
+        if ts is None or te is None:
+            if r.get("video_start_s") is None or r.get("video_end_s") is None:
+                continue
+            rs, re_ = r["video_start_s"] + PAD_S, r["video_end_s"] - PAD_S
+        else:
+            rs, re_ = ts - t0, te - t0
+        items.append({"rep_id": r["rep_id"], "rs": rs, "re": re_})
+    items.sort(key=lambda x: x["rs"])
+    out = []
+    for i, it in enumerate(items):
+        a = max(0.0, it["rs"] - PAD_S)
+        b = it["re"] + PAD_S
+        if i > 0:
+            a = max(a, (items[i - 1]["re"] + it["rs"]) / 2.0 if items[i - 1]["re"] + PAD_S > it["rs"] - PAD_S else a)
+        if i + 1 < len(items):
+            nx = items[i + 1]
+            if b > nx["rs"] - PAD_S:
+                b = min(b, (it["re"] + nx["rs"]) / 2.0)
+        if dur:
+            b = min(b, dur)
+        out.append({"rep_id": it["rep_id"], "start": round(a, 2), "end": round(max(b, a + 0.3), 2)})
+    return out
+
+
+def build_pack_data(sessions: list[dict], videos: list[str], pack_id: str | None = None) -> dict:
     players = []
     for s, vid in zip(sessions, videos):
         dur = (s.get("video") or {}).get("duration_s") or 0
-        reps = []
-        for r in s["reps"]:
-            if r.get("video_start_s") is None or r.get("video_end_s") is None:
-                continue
-            reps.append({"rep_id": r["rep_id"], "start": round(max(0.0, r["video_start_s"]), 2),
-                         "end": round(min(r["video_end_s"], dur) if dur else r["video_end_s"], 2)})
         players.append({"key": s["_key"], "name": s.get("player", s["_key"]), "video": vid,
-                        "duration": round(dur, 2), "reps": reps})
-    return {"pack_id": f"pack_{datetime.now():%Y%m%d_%H%M%S}", "kinds": [{"id": k, "label": v} for k, v in WRONG_KINDS],
+                        "duration": round(dur, 2), "reps": _rep_spans(s, dur)})
+    return {"pack_id": pack_id or f"pack_{datetime.now():%Y%m%d_%H%M%S}", "kinds": [{"id": k, "label": v} for k, v in WRONG_KINDS],
             "players": players}
 
 
+def manifest_path(out: Path, study_dir: str) -> Path:
+    return Path(study_dir) / (out.name + ".manifest.json")     # ฝั่งทีม (ใน trainer_study/) อยู่นอกแพ็กเกจ — ไม่ส่งให้เทรนเนอร์
+
+
 def cmd_pack(a) -> int:
-    folders = find_sessions(a.sessions, a.all, a.study_dir)
+    folders = find_sessions(a.sessions, a.all, a.study_dir, getattr(a, "include_practice", False))
     sessions = [load_session(f) for f in folders]
+    print(f"เซสชันที่จะรวมในแพ็กเกจ ({len(sessions)}):")
+    for s_ in sessions:
+        kind = "ซ้อม(คลิป)" if s_.get("session_kind") == "practice" or not s_.get("live_camera", True) else "จริง"
+        print(f"  - {s_['_key']}  [{kind}]  ผู้เล่น {s_.get('player')}  {len(s_['reps'])} ครั้ง")
     out = Path(a.out) if a.out else Path(a.study_dir) / f"pack_{datetime.now():%Y%m%d_%H%M%S}"
     if out.exists() and any(out.iterdir()):
         print(f"ผิดพลาด: โฟลเดอร์ปลายทาง {out} มีไฟล์อยู่แล้ว — ระบุ --out ชื่ออื่น", file=sys.stderr)
         return 2
     (out / "videos").mkdir(parents=True, exist_ok=True)
     vids, used = [], []
-    for i, s in enumerate(sessions, start=1):
-        src = s["_folder"] / VIDEO_NAME
-        if not src.is_file() or not s["reps"]:
-            print(f"ข้าม '{s['_key']}': {'ไม่มีวิดีโอ' if not src.is_file() else 'ไม่มีครั้งที่ตรวจเจอ'}", file=sys.stderr)
+    for s_ in sessions:
+        src = session_video_file(s_["_folder"])
+        if src is None or not s_["reps"]:
+            print(f"ข้าม '{s_['_key']}': {'ไม่มีวิดีโอ' if src is None else 'ไม่มีครั้งที่ตรวจเจอ'}", file=sys.stderr)
             continue
-        dst = f"videos/p{i}.mp4"
+        if src.name != VIDEO_NAME:
+            print(f"คำเตือน: '{s_['_key']}' ใช้ไฟล์ {src.name} (วิดีโอไม่ได้ปิดสมบูรณ์ — เล่นได้แต่ระยะเวลาอาจไม่ครบ)", file=sys.stderr)
+        dst = f"videos/p{len(used) + 1}.mp4"                     # เลขต่อเนื่องไม่มีช่องว่าง
         shutil.copy2(src, out / dst)
         vids.append(dst)
-        used.append(s)
+        used.append(s_)
     if not used:
         print("ผิดพลาด: ไม่มีเซสชันที่ใช้ได้ (ต้องมี video.mp4 และอย่างน้อย 1 ครั้ง)", file=sys.stderr)
         return 2
@@ -525,8 +703,14 @@ def cmd_pack(a) -> int:
     page = render_trainer_html(data)
     (out / "เปิดไฟล์นี้.html").write_text(page, encoding="utf-8")
     (out / "อ่านก่อน.txt").write_text(TRAINER_README, encoding="utf-8")
+    mf = {"pack_id": data["pack_id"], "created": datetime.now().isoformat(timespec="seconds"), "study_dir": str(Path(a.study_dir).resolve()),
+          "sessions": [{"key": s_["_key"], "folder": str(s_["_folder"].resolve()), "player": s_.get("player"),
+                        "n_reps": len(s_["reps"])} for s_ in used]}
+    Path(a.study_dir).mkdir(parents=True, exist_ok=True)
+    _write_json_atomic(manifest_path(out, a.study_dir), mf)
     n = sum(len(p["reps"]) for p in data["players"])
-    print(f"สร้างแพ็กเกจแล้ว: {out}  ({len(data['players'])} คน, {n} ครั้ง)")
+    print(f"สร้างแพ็กเกจแล้ว: {out}  ({len(data['players'])} คน, {n} ครั้ง, pack_id={data['pack_id']})")
+    print(f"บันทึกรายการเซสชันของแพ็กเกจนี้ไว้ที่ {manifest_path(out, a.study_dir)} (ฝั่งทีม ไม่อยู่ใน zip — compare จะใช้เลือกเซสชันเองจาก pack_id)")
     if not a.no_zip:
         zpath = Path(str(out) + ".zip")
         with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
@@ -534,17 +718,22 @@ def cmd_pack(a) -> int:
                 if f.is_file():
                     z.write(f, Path(out.name) / f.relative_to(out))
         print(f"zip สำหรับส่ง: {zpath}")
-    print("ส่งโฟลเดอร์/zip นี้ให้เทรนเนอร์ได้เลย (เปิด 'เปิดไฟล์นี้.html' ได้ทันที ไม่ต้องติดตั้งอะไร)")
+    print("ส่งโฟลเดอร์/zip นี้ให้เทรนเนอร์ (ต้องแตก zip ก่อนเปิด และใช้คอมพิวเตอร์ ไม่ใช่มือถือ)")
     return 0
 
 
-TRAINER_README = """ทำ 3 ขั้น (ใช้เวลาประมาณ 15-20 นาที)
+TRAINER_README = """*** ต้องแตก zip ก่อน (คลิกขวาที่ไฟล์ zip > แตกไฟล์ทั้งหมด) แล้วเปิดในคอมพิวเตอร์ — เปิดจากในซิป/จากมือถือ วิดีโอจะเล่นไม่ได้ ***
+
+ทำ 3 ขั้น (ใช้เวลาประมาณ 15-20 นาที)
 
 1) ดับเบิลคลิกไฟล์  "เปิดไฟล์นี้.html"   (เปิดในเบราว์เซอร์ Chrome / Edge / Safari ได้ ไม่ต้องต่ออินเทอร์เน็ต ไม่ต้องติดตั้งอะไร)
 2) ดูวิดีโอทีละครั้ง แล้วตอบ  "ถูก / ผิด / ไม่แน่ใจ"
      - ถ้าผิด ให้ติ๊กว่าผิดข้อไหน (ย่อตื้นไป / ลึกเกิน / เข่าหุบ / เท้ากว้าง / เท้าแคบ / อื่นๆ)
      - ช่อง "เหตุผล / ความเห็น" สำคัญที่สุด — เขียนสั้นๆ ได้เลยว่าดูอะไรถึงตัดสินแบบนั้น (ไม่บังคับ แต่ช่วยเราปรับเกณฑ์ได้มาก)
 3) กดปุ่มใหญ่ "บันทึก / ส่งคำตอบ" จะได้ไฟล์ trainer_answers.json  ->  ส่งไฟล์นี้กลับมาให้ทีม
+
+* โปรแกรมอาจนับครั้งที่ทำจริงไม่ครบ: ถ้าต้องการ กด "ดูวิดีโอเต็มของผู้เล่นนี้" แล้วกรอกช่อง "ผู้เล่นทำกี่ครั้งทั้งหมด /
+  มีครั้งไหนที่ไม่อยู่ในรายการ (บอกเวลา)" ของผู้เล่นแต่ละคน
 
 * ระบบบันทึกคำตอบในเครื่องให้อัตโนมัติ ปิดหน้าต่างแล้วกลับมาทำต่อได้ (ใช้เครื่อง/เบราว์เซอร์เดิม)
 * ในไฟล์นี้ไม่มีผลของโปรแกรมใดๆ ตัดสินด้วยสายตาของคุณได้เลย
@@ -591,7 +780,12 @@ textarea,input[type=text]{width:100%;font:inherit;padding:8px;border:2px solid #
 textarea{min-height:84px;border-color:#2f7de1;background:#f7fbff}
 .lab{font-weight:bold;margin:8px 0 4px}
 .note{color:#52627a;font-size:16px}
-@media (max-width:600px){body{font-size:17px}header h1{font-size:17px}}
+.warn1{background:#ffe9e9;border:3px solid #c62828;border-radius:12px;padding:10px 16px;margin:10px 0;font-weight:bold;font-size:19px}
+#verr{display:none;background:#c62828;color:#fff;border-radius:10px;padding:18px;margin:6px 0;font-size:24px;font-weight:bold;text-align:center}
+.pn{background:#eef4ff;border:2px solid #9fb0c6;border-radius:12px;padding:10px 12px;margin:10px 0}
+.pn input[type=number]{font:inherit;width:90px;padding:6px;border:2px solid #9fb0c6;border-radius:8px}
+@media (max-width:700px){body{font-size:17px}header{position:static}header h1{font-size:17px}
+ #vwrap{top:0 !important}video{max-height:26vh}.ctrl{margin:4px 0;gap:4px}.ctrl button{padding:4px 8px}.how{font-size:16px;padding:8px 10px}}
 </style></head><body>
 <header>
   <h1>ตรวจท่าสควอช — แบบประเมินสำหรับเทรนเนอร์</h1>
@@ -602,6 +796,7 @@ textarea{min-height:84px;border-color:#2f7de1;background:#f7fbff}
   </div>
 </header>
 <main>
+  <div class="warn1">ต้องแตก zip ก่อน (คลิกขวาที่ไฟล์ zip &gt; แตกไฟล์ทั้งหมด) แล้วเปิดไฟล์นี้ในคอมพิวเตอร์ — ไม่ใช่มือถือ/ไม่ใช่เปิดจากในซิป</div>
   <div class="how"><b>ทำ 3 ขั้น:</b>
     <ol><li>เลือกผู้เล่น แล้วกด <b>▶ ดูครั้งนี้</b> (วิดีโอจะเล่นเฉพาะช่วงของครั้งนั้น วนซ้ำ/เล่นช้าได้)</li>
     <li>ตอบ <b>ถูก / ผิด / ไม่แน่ใจ</b> ถ้าผิดให้ติ๊กว่าผิดข้อไหน และ <b>เขียนเหตุผล/ความเห็น</b> (สำคัญมาก)</li>
@@ -609,12 +804,15 @@ textarea{min-height:84px;border-color:#2f7de1;background:#f7fbff}
     <div class="note">คำตอบถูกบันทึกในเครื่องอัตโนมัติ ปิดหน้าต่างแล้วกลับมาทำต่อได้ ไม่มีผลของโปรแกรมอยู่ในไฟล์นี้ ตัดสินด้วยสายตาได้เลย</div>
   </div>
   <div class="tabs" id="tabs"></div>
-  <div id="vwrap"><video id="vid" controls playsinline preload="metadata"></video>
+  <div id="vwrap"><div id="verr">เปิดวิดีโอไม่ได้: คลิกขวาที่ zip &gt; แตกไฟล์ทั้งหมด แล้วเปิดใหม่ (ใช้คอมพิวเตอร์)</div>
+  <video id="vid" controls playsinline preload="metadata"></video>
   <div class="ctrl">
     <span>ความเร็ว:</span>
     <button data-rate="0.25">0.25x</button><button data-rate="0.5">0.5x</button><button data-rate="1" class="on">1x</button>
     <label><input type="checkbox" id="loop" checked> วนซ้ำเฉพาะช่วงนี้</label>
+    <button id="fullbtn">ดูวิดีโอเต็มของผู้เล่นนี้</button>
   </div></div>
+  <div class="pn" id="pn"></div>
   <div id="cards"></div>
 </main>
 <script>
@@ -625,6 +823,7 @@ try { ans = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) { ans = {
 let tname = ans.__trainer || "";
 const $ = (id) => document.getElementById(id);
 let curPlayer = 0, seg = null, rate = 1;
+function pget(p) { const k = "__p|" + p.key; return ans[k] || (ans[k] = {total: "", missing: ""}); }
 function akey(p, r) { return p.key + "|" + r.rep_id; }
 function get(p, r) { return ans[akey(p, r)] || (ans[akey(p, r)] = {verdict: null, kinds: [], other: "", comment: ""}); }
 function persist() { ans.__trainer = $("tname").value; try { localStorage.setItem(KEY, JSON.stringify(ans)); } catch (e) {} updateProgress(); }
@@ -648,18 +847,34 @@ function showTabs() {
 }
 function loadPlayer() {
   const p = DATA.players[curPlayer]; const v = $("vid");
+  $("verr").style.display = "none"; v.style.display = "";
   v.src = p.video; v.playbackRate = rate;
-  renderCards(); updateProgress();
+  renderCards(); renderPN(); updateProgress();
 }
 function playSeg(i) {
   const p = DATA.players[curPlayer], r = p.reps[i]; seg = {start: r.start, end: r.end, i: i};
   const v = $("vid"); v.currentTime = r.start; v.playbackRate = rate; v.play().catch(() => {});
   document.querySelectorAll(".card").forEach((c, k) => c.classList.toggle("active", k === i));
 }
+function playFull() {
+  seg = null; const v = $("vid"); v.currentTime = 0; v.playbackRate = rate; v.play().catch(() => {});
+  document.querySelectorAll(".card").forEach(c => c.classList.remove("active"));
+}
+function renderPN() {
+  const p = DATA.players[curPlayer], a = pget(p), box = $("pn"); box.innerHTML = "";
+  const t = document.createElement("div"); t.className = "lab";
+  t.textContent = "ผู้เล่น " + p.name + ": ระบบอาจนับไม่ครบ — ดูวิดีโอเต็ม แล้วบอกจำนวนที่ผู้เล่นทำจริง"; box.appendChild(t);
+  const l1 = document.createElement("label"); l1.appendChild(document.createTextNode("นับได้ทั้งหมดกี่ครั้ง (ที่ผู้เล่นทำสควอชจริง): "));
+  const n = document.createElement("input"); n.type = "number"; n.min = 0; n.value = a.total; n.oninput = () => { a.total = n.value; persist(); };
+  l1.appendChild(n); box.appendChild(l1);
+  const l2 = document.createElement("div"); l2.className = "lab"; l2.textContent = "มีครั้งที่ไม่อยู่ในรายการด้านล่างไหม (บอกเวลาในวิดีโอ เช่น 0:42, 1:15):"; box.appendChild(l2);
+  const m = document.createElement("input"); m.type = "text"; m.value = a.missing; m.placeholder = "ไม่มี / หรือพิมพ์เวลา";
+  m.oninput = () => { a.missing = m.value; persist(); }; box.appendChild(m);
+}
 function tick() {
   const v = $("vid");
   if (seg && !v.paused && v.currentTime >= seg.end) {
-    if ($("loop").checked) { v.currentTime = seg.start; } else { v.pause(); v.currentTime = seg.end; }
+    if ($("loop").checked) { v.currentTime = seg.start; } else { v.pause(); v.currentTime = Math.min(seg.end, v.duration || seg.end); }
   }
   requestAnimationFrame(tick);
 }
@@ -692,14 +907,15 @@ function renderCards() {
       }
     }
     const cl = document.createElement("div"); cl.className = "lab"; cl.textContent = "เหตุผล / ความเห็น (สำคัญ — เขียนสั้นๆ ได้ทุกครั้ง)"; c.appendChild(cl);
-    const ta = document.createElement("textarea"); ta.value = a.comment; ta.placeholder = "เช่น เข่าเลยปลายเท้าแต่ยังโอเค / ลงไม่ถึงขนาน / เท้ากว้างเกินไหล่ ...";
+    const ta = document.createElement("textarea"); ta.value = a.comment; ta.placeholder = "เขียนสิ่งที่คุณสังเกตเห็น เช่น ดูลงลึกพอดี เข่าอยู่แนวเท้า แต่จังหวะขึ้นช้าไปนิด";
     ta.oninput = () => { a.comment = ta.value; persist(); }; c.appendChild(ta);
     box.appendChild(c);
   });
 }
 $("save").onclick = () => {
   persist();
-  const out = {pack_id: DATA.pack_id, trainer: $("tname").value, saved_at: new Date().toISOString(), answers: []};
+  const out = {pack_id: DATA.pack_id, trainer: $("tname").value, saved_at: new Date().toISOString(), answers: [],
+    player_notes: DATA.players.map(p => { const a = pget(p); return {player_key: p.key, total_reps: a.total === "" ? null : Number(a.total), missing_note: a.missing}; })};
   DATA.players.forEach(p => p.reps.forEach(r => { const a = get(p, r);
     out.answers.push({player_key: p.key, rep_id: r.rep_id, verdict: a.verdict, wrong_kinds: a.kinds, other_text: a.other, comment: a.comment}); }));
   const blob = new Blob([JSON.stringify(out, null, 1)], {type: "application/json"});
@@ -712,6 +928,9 @@ document.querySelectorAll("[data-rate]").forEach(b => b.onclick = () => {
   document.querySelectorAll("[data-rate]").forEach(x => x.classList.toggle("on", x === b));
 });
 $("tname").value = tname; $("tname").oninput = persist;
+$("fullbtn").onclick = playFull;
+$("vid").onended = () => { if (seg && $("loop").checked) { const v = $("vid"); v.currentTime = seg.start; v.play().catch(() => {}); } };
+$("vid").onerror = () => { $("verr").style.display = "block"; $("vid").style.display = "none"; };
 function fitTop() { $("vwrap").style.top = document.querySelector("header").offsetHeight + "px"; }
 window.addEventListener("resize", fitTop); fitTop();
 showTabs(); loadPlayer(); requestAnimationFrame(tick);
@@ -722,19 +941,31 @@ showTabs(); loadPlayer(); requestAnimationFrame(tick);
 # ---------------------------------------------------------------------------
 # subcommand: compare
 # ---------------------------------------------------------------------------
-def program_flags(rep: dict) -> dict:
-    """ผลโปรแกรมของรอบนี้แยกเป็น 5 ชนิดที่เทียบกับเทรนเนอร์ได้ (ตามข้อที่ 'นับโทษ' จริง = penalty_ids)"""
+def program_flags(rep: dict, th: dict | None = None) -> dict:
+    """ผลโปรแกรมของรอบนี้แยกเป็น 5 ชนิดที่เทียบกับเทรนเนอร์ได้ (ตามข้อที่ 'นับโทษ' จริง = penalty_ids)
+    ทิศ (ตื้น/ลึก, กว้าง/แคบ) ตัดสินจากค่า `value` ของข้อ 9/11 เทียบเกณฑ์ที่เก็บไว้ใน results (th) — ไม่อ่านข้อความไทยใน issues
+    (ข้อความ issues เป็นแค่ตัวสำรองเมื่อ value หาย)"""
     pen = set(rep.get("penalty_ids") or [])
     chk = {c["id"]: c for c in rep.get("checks", [])}
+    th = th or {}
     flags = {k: False for k in CATEGORY_ORDER}
     if 5 in pen:
         flags["knee"] = True
     if 9 in pen:
-        text = " ".join((chk.get(9) or {}).get("issues") or [])
-        flags["deep" if "ลึกเกิน" in text else "shallow"] = True
+        v = (chk.get(9) or {}).get("value")
+        if isinstance(v, (int, float)):
+            deep = v < 0                                   # value = สะโพกสูงกว่าเข่ากี่เมตร: > เกณฑ์ = ตื้น, < -เกณฑ์ลึกเกิน = ลึก
+        else:
+            deep = "ลึกเกิน" in " ".join((chk.get(9) or {}).get("issues") or [])
+        flags["deep" if deep else "shallow"] = True
     if 11 in pen:
-        text = " ".join((chk.get(11) or {}).get("issues") or [])
-        flags["narrow" if "ชิด" in text else "wide"] = True
+        v = (chk.get(11) or {}).get("value")
+        lo, hi = th.get("stance_ratio_min", 0.5), th.get("stance_ratio_max", 1.25)
+        if isinstance(v, (int, float)):
+            narrow = v < (lo + hi) / 2.0
+        else:
+            narrow = "ชิด" in " ".join((chk.get(11) or {}).get("issues") or [])
+        flags["narrow" if narrow else "wide"] = True
     return flags
 
 
@@ -742,38 +973,85 @@ def _fmt_val(v, unit=""):
     return "-" if v is None else f"{v:.3f}{unit}"
 
 
+PRESS_BEFORE_S, PRESS_AFTER_S = 1.5, 3.5      # กด Enter ได้ก่อนเริ่ม/หลังจบครั้งนั้นภายในกี่วินาทีถึงนับว่าเป็นครั้งเดียวกัน (ค่าตั้งต้น)
+
+
+def match_presses(session: dict) -> dict:
+    """จับคู่ 'ผู้ดูแลกด Enter' กับ 'ครั้งที่โปรแกรมตรวจเจอ' ตามเวลา (กดแล้วไม่มีครั้งที่ตรวจเจอ = นับพลาด) แยกตามท่าที่สั่ง"""
+    t0 = session.get("t0") or 0.0
+    reps = []
+    for r in session.get("reps", []):
+        if r.get("t_start_s") is None or r.get("t_end_s") is None:
+            continue
+        reps.append({"rep_id": r["rep_id"], "s": r["t_start_s"] - t0, "e": r["t_end_s"] - t0, "label": r.get("instructed_label")})
+    presses = sorted(session.get("presses") or [], key=lambda x: x["t"])
+    used = set()
+    unmatched_p = []
+    for pr in presses:
+        best, bd = None, None
+        for i, r in enumerate(reps):
+            if i in used or not (r["s"] - PRESS_BEFORE_S <= pr["t"] <= r["e"] + PRESS_AFTER_S):
+                continue
+            d = abs(pr["t"] - r["e"])
+            if bd is None or d < bd:
+                best, bd = i, d
+        if best is None:
+            unmatched_p.append(pr)
+        else:
+            used.add(best)
+    by_label: dict = {}
+    for pr in presses:
+        by_label.setdefault(pr.get("label", 0), {"pressed": 0, "detected": 0, "missed": 0})["pressed"] += 1
+    for pr in unmatched_p:
+        by_label[pr.get("label", 0)]["missed"] += 1
+    for r in session.get("reps", []):
+        by_label.setdefault(r.get("instructed_label", 0), {"pressed": 0, "detected": 0, "missed": 0})["detected"] += 1
+    return {"n_pressed": len(presses), "n_detected": len(session.get("reps", [])), "missed": len(unmatched_p),
+            "missed_times": [pr["t"] for pr in unmatched_p], "detected_without_press": len(reps) - len(used) if presses else None,
+            "by_label": {str(k): v for k, v in sorted(by_label.items())}}
+
+
 def compare_data(answers: dict, sessions: list[dict]) -> dict:
     """จับคู่คำตอบเทรนเนอร์กับผลโปรแกรมตาม (ผู้เล่น, rep_id) — ไม่พังเมื่อตอบไม่ครบ/จำนวนไม่ตรง"""
-    by_key = {s["_key"]: s for s in sessions}
-    ans_map, extra_ans, dup = {}, [], 0
+    ans_map, dup = {}, 0
     for a in answers.get("answers", []):
         k = (a.get("player_key"), a.get("rep_id"))
         if k in ans_map:
             dup += 1
         ans_map[k] = a
+    notes_map = {n.get("player_key"): n for n in (answers.get("player_notes") or []) if isinstance(n, dict)}
     rows, unanswered = [], []
-    cat_stats = {c: {"agree": 0, "false_alarm": 0, "miss": 0} for c in CATEGORY_ORDER}
+    # รายข้อ: เทรนเนอร์ว่าผิดข้อนี้กี่ครั้ง / โปรแกรมจับได้กี่ครั้ง / ทั้งคู่ (ไม่นับครั้งที่ทั้งสองฝ่ายว่าไม่ผิดข้อนี้ — กันตัวเลขสวยเกินจริง)
+    cat_stats = {c: {"trainer": 0, "program": 0, "both": 0, "false_alarm": 0, "miss": 0} for c in CATEGORY_ORDER}
+    cat_mismatch = []
     overall = {"agree": 0, "false_alarm": 0, "miss": 0}
     unsure = unspecified = 0
     players = []
     used_keys = set()
     for s in sessions:
+        th = s.get("th") or {}
         pl = {"key": s["_key"], "name": s.get("player", s["_key"]), "n_reps": len(s["reps"]), "answered": 0, "unsure": 0,
               "program_wrong": 0, "trainer_wrong": 0, "agree": 0, "compared": 0,
               "calibrated": (s.get("calibration") or {}).get("calibrated"),
               "stance_ratio": (s.get("calibration") or {}).get("stance_ratio"),
-              "stance_blocked": (s.get("calibration") or {}).get("stance_blocked"), "in_answers": False}
+              "stance_blocked": (s.get("calibration") or {}).get("stance_blocked"), "in_answers": False,
+              "counts": match_presses(s), "trainer_total": None, "trainer_missing_note": ""}
+        nt = notes_map.get(s["_key"])
+        if nt:
+            pl["trainer_total"] = nt.get("total_reps")
+            pl["trainer_missing_note"] = (nt.get("missing_note") or "").strip()
         for rep in s["reps"]:
             k = (s["_key"], rep["rep_id"])
             a = ans_map.get(k)
             used_keys.add(k)
-            pf = program_flags(rep)
+            pf = program_flags(rep, th)
             prog_wrong = not rep.get("correct", True)
             pl["program_wrong"] += prog_wrong
             row = {"player": pl["name"], "key": s["_key"], "rep_id": rep["rep_id"], "program_wrong": prog_wrong,
                    "program_flags": [c for c in CATEGORY_ORDER if pf[c]], "instructed": rep.get("instructed_name"),
                    "verdict": None, "trainer_kinds": [], "comment": "", "status": "no_answer",
                    "v5": _val(rep, 5), "v9": _val(rep, 9), "v11": _val(rep, 11)}
+            v = None
             if a is not None:
                 pl["in_answers"] = True
                 v = a.get("verdict")
@@ -807,18 +1085,30 @@ def compare_data(answers: dict, sessions: list[dict]) -> dict:
                     unspecified += 1                                   # ผิดแต่ไม่ระบุข้อ → เทียบรายข้อไม่ได้
                     row["cat_note"] = "เทรนเนอร์ไม่ระบุข้อที่ผิด"
                 else:
+                    t_set = {c for c in CATEGORY_ORDER if c in kinds}
+                    p_set = {c for c in CATEGORY_ORDER if pf[c]}
                     for c in CATEGORY_ORDER:
-                        t_c = c in kinds
-                        if pf[c] == t_c:
-                            cat_stats[c]["agree"] += 1
-                        elif pf[c]:
-                            cat_stats[c]["false_alarm"] += 1
-                        else:
-                            cat_stats[c]["miss"] += 1
+                        st = cat_stats[c]
+                        st["trainer"] += c in t_set
+                        st["program"] += c in p_set
+                        if c in t_set and c in p_set:
+                            st["both"] += 1
+                        elif c in p_set:
+                            st["false_alarm"] += 1
+                        elif c in t_set:
+                            st["miss"] += 1
+                    if t_set != p_set:                                 # ไม่ตรงรายข้อ (รวมกรณี "ผิดจริงทั้งคู่แต่คนละข้อ" เช่น ลึกเกิน vs ตื้นไป)
+                        typ = "different" if (t_set and p_set) else ("false_alarm" if p_set else "miss")
+                        cat_mismatch.append({"player": pl["name"], "rep_id": rep["rep_id"], "type": typ,
+                                             "program_flags": sorted(p_set, key=CATEGORY_ORDER.index),
+                                             "trainer_kinds": sorted(t_set, key=CATEGORY_ORDER.index),
+                                             "v5": row["v5"], "v9": row["v9"], "v11": row["v11"],
+                                             "comment": row["comment"]})
             rows.append(row)
         players.append(pl)
     orphan = [{"player_key": k[0], "rep_id": k[1]} for k in ans_map if k not in used_keys]
-    return {"rows": rows, "overall": overall, "cat_stats": cat_stats, "unsure": unsure, "unspecified": unspecified,
+    return {"rows": rows, "overall": overall, "cat_stats": cat_stats, "cat_mismatch": cat_mismatch, "unsure": unsure,
+            "unspecified": unspecified,
             "unanswered": len(unanswered), "players": players, "orphan_answers": orphan, "duplicate_answers": dup,
             "pack_id": answers.get("pack_id"), "trainer": answers.get("trainer"),
             "n_reps": sum(len(s["reps"]) for s in sessions)}
@@ -837,9 +1127,16 @@ def _pct(a, n):
 
 STATUS_TH = {"agree": "ตรงกัน", "false_alarm": "false alarm (โปรแกรมหัก เทรนเนอร์ว่าถูก)", "miss": "miss (โปรแกรมปล่อย เทรนเนอร์ว่าผิด)",
              "unsure": "เทรนเนอร์ไม่แน่ใจ (ไม่นับ)", "no_answer": "ยังไม่ตอบ"}
+MISMATCH_TH = {"false_alarm": "โปรแกรมหักข้อนี้ เทรนเนอร์ไม่ได้ว่าผิดข้อนี้", "miss": "เทรนเนอร์ว่าผิดข้อนี้ โปรแกรมไม่หัก",
+               "different": "ผิดทั้งคู่แต่คนละข้อ"}
 KIND_TH = dict(WRONG_KINDS)
 SMALL_N_NOTE = ("หมายเหตุ: ตัวอย่างน้อย (ผู้เล่นไม่กี่คน คนละไม่กี่ครั้ง) และเทรนเนอร์ 1 คน — ตัวเลขนี้ใช้ดูว่าเกณฑ์ผิดทางตรงไหน "
-                "ไม่ใช่ความแม่นยำที่แท้จริงของระบบ; รายการ 'ตรงกัน' ของรายข้อนับ 'ไม่ได้ติ๊ก' เป็นไม่ผิด (ถ้าเทรนเนอร์ติ๊กไม่ครบ ตัวเลข miss จะต่ำกว่าจริง)")
+                "ไม่ใช่ความแม่นยำที่แท้จริงของระบบ; ตารางรายข้อไม่นับครั้งที่ทั้งสองฝ่ายว่า 'ไม่ผิดข้อนี้' (ไม่ใช่การตรงกันจริง) "
+                "ถ้าเทรนเนอร์ติ๊กข้อไม่ครบ ตัวเลข miss จะต่ำกว่าจริง")
+
+
+def _names(cs):
+    return ", ".join(CATEGORY_NAMES[c] for c in cs) or "ไม่หัก"
 
 
 def render_console(res: dict) -> str:
@@ -847,22 +1144,41 @@ def render_console(res: dict) -> str:
     n = sum(o.values())
     lines = ["=" * 60, "สรุปผลเทียบเทรนเนอร์ vs โปรแกรม", "=" * 60,
              f"จำนวนครั้งที่โปรแกรมตรวจเจอทั้งหมด {res['n_reps']}  | เทียบได้ {n}  | ไม่แน่ใจ (ไม่นับ) {res['unsure']}  | ยังไม่ตอบ {res['unanswered']}",
-             f"รวม: ตรงกัน {o['agree']}/{n} ({_pct(o['agree'], n)})  false alarm {o['false_alarm']}  miss {o['miss']}", "",
-             "รายข้อที่นับโทษ (ติ๊กจากเทรนเนอร์ เทียบกับที่โปรแกรมหัก):"]
+             f"รวม (ถูก/ผิด): ตรงกัน {o['agree']}/{n} ({_pct(o['agree'], n)})  false alarm {o['false_alarm']}  miss {o['miss']}", "",
+             "รายข้อที่นับโทษ — เทรนเนอร์ว่าผิดข้อนี้ N ครั้ง / โปรแกรมจับได้ M (ทั้งคู่ K):"]
     for c in CATEGORY_ORDER:
         st = res["cat_stats"][c]
-        m = sum(st.values())
-        lines.append(f"  {CATEGORY_NAMES[c]:<22} ตรงกัน {st['agree']}/{m} ({_pct(st['agree'], m)})  false alarm {st['false_alarm']}  miss {st['miss']}")
+        lines.append(f"  {CATEGORY_NAMES[c]:<22} เทรนเนอร์ว่าผิด {st['trainer']} ครั้ง / โปรแกรมจับได้ {st['program']}  "
+                     f"(ทั้งคู่ {st['both']}, โปรแกรมหักเกิน {st['false_alarm']}, โปรแกรมพลาด {st['miss']})")
     if res["unspecified"]:
         lines.append(f"  (เทรนเนอร์ตอบ 'ผิด' แต่ไม่ระบุข้อ {res['unspecified']} ครั้ง — นับเฉพาะรวม ไม่นับรายข้อ)")
+    cm = res["cat_mismatch"]
+    lines += ["", f"ครั้งที่ไม่ตรงรายข้อ {len(cm)} ครั้ง (รวมผิดทั้งคู่แต่คนละข้อ) — พร้อมค่าที่วัดได้:"]
+    for r in cm[:20]:
+        lines.append(f"  {r['player']} ครั้งที่ {r['rep_id']}: {MISMATCH_TH[r['type']]}  [โปรแกรม: {_names(r['program_flags'])} | "
+                     f"เทรนเนอร์: {', '.join(CATEGORY_NAMES[c] for c in r['trainer_kinds']) or 'ไม่ผิด'}]  "
+                     f"เข่า {_fmt_val(r['v5'])} ลึก {_fmt_val(r['v9'], ' ม.')} ระยะเท้า {_fmt_val(r['v11'])}")
     lines += ["", "ต่อผู้เล่น:"]
     for p in res["players"]:
         cal = "Calibrate ผ่าน" if p["calibrated"] else ("ค้างที่ด่านระยะเท้า (ไม่ผ่าน Calibrate)" if p["stance_blocked"] else "ไม่เคยผ่าน Calibrate")
         sr = "" if p["stance_ratio"] is None else f" stance_ratio={p['stance_ratio']}"
         lines.append(f"  {p['name']}: {p['n_reps']} ครั้ง ตอบแล้ว {p['answered']} (ไม่แน่ใจ {p['unsure']}) "
                      f"ตรงกัน {p['agree']}/{p['compared']}  [{cal}{sr}]" + ("" if p["in_answers"] or not p["n_reps"] else "  ** ไม่มีคำตอบของคนนี้เลย **"))
+    lines += ["", "จำนวนครั้ง: ผู้ดูแลกด Enter / โปรแกรมนับได้ / เทรนเนอร์นับจากวิดีโอเต็ม:"]
+    for p in res["players"]:
+        c = p["counts"]
+        tt = "ไม่ได้กรอก" if p["trainer_total"] is None else f"{p['trainer_total']}"
+        if c["n_pressed"]:
+            lines.append(f"  {p['name']}: กด Enter {c['n_pressed']} / โปรแกรมนับ {c['n_detected']} / เทรนเนอร์นับ {tt}  "
+                         f"-> โปรแกรมนับพลาด {c['missed']} ครั้ง (กดแล้วไม่มีครั้งที่ตรวจเจอ)  ตรวจเจอแต่ไม่ได้กด {c['detected_without_press']}")
+            for lab, d in c["by_label"].items():
+                lines.append(f"      ท่าที่สั่ง {lab} ({INSTRUCT_LABELS.get(int(lab), '?')}): กด {d['pressed']} / ตรวจเจอ {d['detected']} / นับพลาด {d['missed']}")
+        else:
+            lines.append(f"  {p['name']}: (ไม่ได้กด Enter ตอนบันทึก) โปรแกรมนับ {c['n_detected']} / เทรนเนอร์นับ {tt}")
+        if p["trainer_missing_note"]:
+            lines.append(f"      เทรนเนอร์บอกครั้งที่ไม่อยู่ในรายการ: {p['trainer_missing_note']}")
     mism = [r for r in res["rows"] if r["status"] in ("false_alarm", "miss")]
-    lines += ["", f"ครั้งที่ไม่ตรงกัน {len(mism)} ครั้ง (รายละเอียดในไฟล์รายงาน HTML/CSV)"]
+    lines += ["", f"ครั้งที่ ถูก/ผิด ไม่ตรงกัน {len(mism)} ครั้ง (รายละเอียดในไฟล์รายงาน HTML/CSV)"]
     for r in mism[:15]:
         lines.append(f"  {r['player']} ครั้งที่ {r['rep_id']}: {STATUS_TH[r['status']]}  "
                      f"[โปรแกรม: {','.join(CATEGORY_NAMES[c] for c in r['program_flags']) or 'ผ่าน'} | เทรนเนอร์: "
@@ -884,15 +1200,19 @@ def render_report_html(res: dict) -> str:
     cat_rows = ""
     for c in CATEGORY_ORDER:
         st = res["cat_stats"][c]
-        m = sum(st.values())
-        cat_rows += (f"<tr><td>{e(CATEGORY_NAMES[c])}</td><td>{m}</td><td>{st['agree']} ({_pct(st['agree'], m)})</td>"
+        cat_rows += (f"<tr><td>{e(CATEGORY_NAMES[c])}</td><td>{st['trainer']}</td><td>{st['program']}</td><td>{st['both']}</td>"
                      f"<td>{st['false_alarm']}</td><td>{st['miss']}</td></tr>")
-    pl_rows = ""
+    pl_rows = cnt_rows = ""
     for p in res["players"]:
         cal = "ผ่าน" if p["calibrated"] else ("ค้างด่านระยะเท้า" if p["stance_blocked"] else "ไม่ผ่าน")
         pl_rows += (f"<tr><td>{e(p['name'])}</td><td>{p['n_reps']}</td><td>{p['answered']}</td><td>{p['unsure']}</td>"
                     f"<td>{p['agree']}/{p['compared']}</td><td>{p['program_wrong']}</td><td>{p['trainer_wrong']}</td>"
                     f"<td>{e(cal)}</td><td>{'-' if p['stance_ratio'] is None else p['stance_ratio']}</td></tr>")
+        c = p["counts"]
+        cnt_rows += (f"<tr><td>{e(p['name'])}</td><td>{c['n_pressed'] or '-'}</td><td>{c['n_detected']}</td>"
+                     f"<td>{'-' if p['trainer_total'] is None else p['trainer_total']}</td><td>{c['missed'] if c['n_pressed'] else '-'}</td>"
+                     f"<td>{'-' if c['detected_without_press'] is None else c['detected_without_press']}</td>"
+                     f"<td>{e(p['trainer_missing_note'])}</td></tr>")
     mm = ""
     for r in res["rows"]:
         if r["status"] not in ("false_alarm", "miss"):
@@ -902,17 +1222,26 @@ def render_report_html(res: dict) -> str:
                f"<td>{e(', '.join(KIND_TH.get(k, k) for k in r['trainer_kinds']) or r['verdict'] or '')}</td>"
                f"<td>เข่า(ข้อ5) {_fmt_val(r['v5'])}<br>ลึก(ข้อ9) {_fmt_val(r['v9'], ' ม.')}<br>ระยะเท้า(ข้อ11) {_fmt_val(r['v11'])}</td>"
                f"<td>{e(r['comment'])} {e(r.get('other_text', ''))}</td></tr>")
+    cm = ""
+    for r in res["cat_mismatch"]:
+        cm += (f"<tr><td>{e(r['player'])}</td><td>{r['rep_id']}</td><td>{e(MISMATCH_TH[r['type']])}</td>"
+               f"<td>{e(_names(r['program_flags']))}</td>"
+               f"<td>{e(', '.join(CATEGORY_NAMES[c] for c in r['trainer_kinds']) or 'ไม่ผิด')}</td>"
+               f"<td>เข่า(ข้อ5) {_fmt_val(r['v5'])}<br>ลึก(ข้อ9) {_fmt_val(r['v9'], ' ม.')}<br>ระยะเท้า(ข้อ11) {_fmt_val(r['v11'])}</td>"
+               f"<td>{e(r['comment'])}</td></tr>")
     return f"""<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>รายงานเทียบเทรนเนอร์ vs โปรแกรม</title>
 <style>body{{font-family:Tahoma,sans-serif;margin:20px;max-width:1100px}}table{{border-collapse:collapse;margin:10px 0}}
 td,th{{border:1px solid #999;padding:5px 9px;vertical-align:top}}th{{background:#e8eef6}}.note{{color:#555}}</style></head><body>
 <h1>รายงานเทียบเทรนเนอร์ vs โปรแกรม</h1>
 <p>ผู้ตอบ: {e(str(res.get('trainer') or '-'))} | แพ็กเกจ: {e(str(res.get('pack_id') or '-'))}</p>
 <p>ครั้งที่โปรแกรมตรวจเจอ {res['n_reps']} | เทียบได้ {n} | ไม่แน่ใจ (ไม่นับ) {res['unsure']} | ยังไม่ตอบ {res['unanswered']}</p>
-<h2>รวม</h2><p>ตรงกัน {o['agree']}/{n} ({_pct(o['agree'], n)}) | false alarm (โปรแกรมหัก เทรนเนอร์ว่าถูก) {o['false_alarm']} | miss (โปรแกรมปล่อย เทรนเนอร์ว่าผิด) {o['miss']}</p>
-<h2>รายข้อที่นับโทษ</h2><table><tr><th>ข้อ</th><th>เทียบได้</th><th>ตรงกัน</th><th>false alarm</th><th>miss</th></tr>{cat_rows}</table>
-<p class="note">เทรนเนอร์ตอบ 'ผิด' แต่ไม่ระบุข้อ {res['unspecified']} ครั้ง (ไม่นับรายข้อ)</p>
+<h2>รวม (ถูก/ผิด)</h2><p>ตรงกัน {o['agree']}/{n} ({_pct(o['agree'], n)}) | false alarm (โปรแกรมหัก เทรนเนอร์ว่าถูก) {o['false_alarm']} | miss (โปรแกรมปล่อย เทรนเนอร์ว่าผิด) {o['miss']}</p>
+<h2>รายข้อที่นับโทษ</h2><table><tr><th>ข้อ</th><th>เทรนเนอร์ว่าผิดข้อนี้ (ครั้ง)</th><th>โปรแกรมจับได้ (ครั้ง)</th><th>ทั้งคู่</th><th>โปรแกรมหักเกิน</th><th>โปรแกรมพลาด</th></tr>{cat_rows}</table>
+<p class="note">เทรนเนอร์ตอบ 'ผิด' แต่ไม่ระบุข้อ {res['unspecified']} ครั้ง (ไม่นับรายข้อ) | ไม่นับครั้งที่ทั้งสองฝ่ายว่าไม่ผิดข้อนี้</p>
+<h2>ครั้งที่ไม่ตรงรายข้อ (รวมผิดทั้งคู่แต่คนละข้อ)</h2><table><tr><th>ผู้เล่น</th><th>ครั้งที่</th><th>ชนิด</th><th>โปรแกรมหัก</th><th>เทรนเนอร์ติ๊ก</th><th>ค่าที่วัดได้</th><th>ความเห็นเทรนเนอร์</th></tr>{cm or '<tr><td colspan=7>ไม่มี</td></tr>'}</table>
 <h2>ต่อผู้เล่น</h2><table><tr><th>ผู้เล่น</th><th>จำนวนครั้ง</th><th>ตอบแล้ว</th><th>ไม่แน่ใจ</th><th>ตรงกัน</th><th>โปรแกรมหัก</th><th>เทรนเนอร์ว่าผิด</th><th>Calibrate</th><th>stance_ratio</th></tr>{pl_rows}</table>
-<h2>ครั้งที่ไม่ตรงกัน (ใช้ปรับเกณฑ์)</h2><table><tr><th>ผู้เล่น</th><th>ครั้งที่</th><th>ผล</th><th>โปรแกรมหัก</th><th>เทรนเนอร์</th><th>ค่าที่วัดได้</th><th>ความเห็นเทรนเนอร์</th></tr>{mm or '<tr><td colspan=7>ไม่มี</td></tr>'}</table>
+<h2>จำนวนครั้ง (ตัวนับ)</h2><table><tr><th>ผู้เล่น</th><th>ผู้ดูแลกด Enter</th><th>โปรแกรมนับ</th><th>เทรนเนอร์นับ</th><th>โปรแกรมนับพลาด</th><th>ตรวจเจอแต่ไม่ได้กด</th><th>ครั้งนอกรายการ (เทรนเนอร์)</th></tr>{cnt_rows}</table>
+<h2>ครั้งที่ ถูก/ผิด ไม่ตรงกัน (ใช้ปรับเกณฑ์)</h2><table><tr><th>ผู้เล่น</th><th>ครั้งที่</th><th>ผล</th><th>โปรแกรมหัก</th><th>เทรนเนอร์</th><th>ค่าที่วัดได้</th><th>ความเห็นเทรนเนอร์</th></tr>{mm or '<tr><td colspan=7>ไม่มี</td></tr>'}</table>
 <p class="note">{e(SMALL_N_NOTE)}</p></body></html>"""
 
 
@@ -928,6 +1257,33 @@ def write_csv(res: dict, path: Path) -> None:
                         r["v5"], r["v9"], r["v11"], r["comment"]])
 
 
+def find_manifest(pack_id: str | None, study_dir: str) -> dict | None:
+    if not pack_id:
+        return None
+    base = Path(study_dir)
+    for mf in sorted(base.glob("*.manifest.json")) if base.is_dir() else []:
+        try:
+            d = json.loads(mf.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if d.get("pack_id") == pack_id:
+            return d
+    return None
+
+
+def sessions_from_manifest(mf: dict, study_dir: str) -> list[Path]:
+    out = []
+    for e_ in mf.get("sessions", []):
+        cands = [Path(e_.get("folder", "")), Path(study_dir) / e_.get("key", ""), Path(study_dir) / PRACTICE_SUBDIR / e_.get("key", "")]
+        for c in cands:
+            if (c / RESULTS_NAME).is_file():
+                out.append(c)
+                break
+        else:
+            raise SystemExit(f"ผิดพลาด: แพ็กเกจ {mf.get('pack_id')} ใช้เซสชัน '{e_.get('key')}' แต่หาโฟลเดอร์ไม่เจอ (ย้าย/ลบไปแล้ว?)")
+    return out
+
+
 def cmd_compare(a) -> int:
     try:
         answers = json.loads(Path(a.answers).read_text(encoding="utf-8"))
@@ -940,7 +1296,21 @@ def cmd_compare(a) -> int:
     if not isinstance(answers, dict) or "answers" not in answers:
         print(f"ผิดพลาด: ไฟล์ {a.answers} ไม่ใช่ไฟล์คำตอบของเทรนเนอร์ (ไม่มีรายการ answers)", file=sys.stderr)
         return 2
-    folders = find_sessions(a.sessions, a.all, a.study_dir)
+    mf = find_manifest(answers.get("pack_id"), a.study_dir)
+    explicit = bool(a.sessions) or a.all
+    if mf is not None and not explicit:
+        folders = sessions_from_manifest(mf, a.study_dir)
+        print(f"ใช้เซสชันตามแพ็กเกจ {mf['pack_id']} ({len(folders)} เซสชัน) — เลือกจาก pack_id ในไฟล์คำตอบ")
+    else:
+        if mf is None and answers.get("pack_id"):
+            print(f"คำเตือน: ไม่พบ manifest ของแพ็กเกจ {answers.get('pack_id')} ใน {a.study_dir} — ใช้เซสชันที่ระบุเอง", file=sys.stderr)
+        folders = find_sessions(a.sessions, a.all, a.study_dir, getattr(a, "include_practice", False))
+        if mf is not None:
+            want = {e_["key"] for e_ in mf["sessions"]}
+            got = {f.name for f in folders}
+            if want != got:
+                print(f"คำเตือน: เซสชันที่ระบุไม่ตรงกับที่ใช้สร้างแพ็กเกจ {mf['pack_id']} (ขาด {sorted(want - got)} เกิน {sorted(got - want)})",
+                      file=sys.stderr)
     sessions = [load_session(f) for f in folders]
     res = compare_data(answers, sessions)
     print(render_console(res))
@@ -960,34 +1330,39 @@ def build_parser() -> argparse.ArgumentParser:
     ap = ThaiArgumentParser(
         prog="trainer_session.py",
         description="เครื่องมือเก็บข้อมูลสควอช -> ให้เทรนเนอร์ตัดสินแบบตาบอด -> เทียบกับโปรแกรม (ดู TRAINER_STUDY.md)",
-        epilog="ตัวอย่าง:\n  py -3.12 trainer_session.py record --name สมชาย\n  py -3.12 trainer_session.py pack --all\n"
-               "  py -3.12 trainer_session.py compare --answers trainer_answers.json --all",
+        epilog="ตัวอย่าง (หรือดับเบิลคลิก trainer_record.cmd / trainer_pack.cmd / trainer_compare.cmd):\n"
+               "  .\\.venv\\Scripts\\python.exe trainer_session.py record --name สมชาย\n  .\\.venv\\Scripts\\python.exe trainer_session.py pack --all\n"
+               "  .\\.venv\\Scripts\\python.exe trainer_session.py compare --answers trainer_answers.json",
         formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", parser_class=ThaiArgumentParser, title="คำสั่ง", metavar="record|pack|compare")
     r = sub.add_parser("record", help="บันทึกวิดีโอ + ผลโปรแกรมทีละครั้ง", description="บันทึกเซสชันของผู้เล่น 1 คน: วิดีโอทั้งเซสชัน + ผลโปรแกรมทุกครั้ง "
-                       "(กด q ที่หน้าต่างภาพ = จบ, กด 0-5 = ท่าที่สั่งให้ทำ: 0=ถูก 1=ตื้น 2=ลึกเกิน 3=เข่าหุบ 4=เท้ากว้าง 5=เท้าแคบ — ไม่บังคับ)")
+                       "(กด q ที่หน้าต่างภาพ = จบ, Enter = นับ 1 ครั้งด้วยมือ, กด 0-5 = ท่าที่สั่งให้ทำ: 0=ถูก 1=ตื้น 2=ลึกเกิน 3=เข่าหุบ 4=เท้ากว้าง 5=เท้าแคบ — ไม่บังคับ)")
     r.add_argument("--name", required=False, help="ชื่อผู้เล่น (ใช้ตั้งชื่อโฟลเดอร์)")
     r.add_argument("--source", default="0", help="เลขกล้อง (ค่าเริ่มต้น 0) หรือพาธคลิป .mp4 เพื่อซ้อม/ทดสอบ")
-    r.add_argument("--out-dir", default=STUDY_DIR, help=f"โฟลเดอร์เก็บเซสชัน (ค่าเริ่มต้น {STUDY_DIR})")
+    r.add_argument("--out-dir", default=STUDY_DIR, help="โฟลเดอร์เก็บเซสชัน (ค่าเริ่มต้น trainer_study/ ในโฟลเดอร์โปรเจกต์)")
     r.add_argument("--headless", action="store_true", help="ไม่เปิดหน้าต่าง (ใช้กับคลิป)")
     r.add_argument("--rotate", type=int, default=0, choices=[0, 90, 180, 270], help="หมุนภาพถ้ากล้องตะแคง")
     r.add_argument("--flip-source", action="store_true", help="กลับด้านภาพที่กล้องกลับมาให้")
     r.add_argument("--max-seconds", type=float, default=0, help="หยุดเองเมื่อครบกี่วินาที (0 = ไม่จำกัด)")
     r.add_argument("--auto-baseline", action="store_true", help="(เฉพาะคลิปซ้อม) ข้าม Calibrate สดโดยหาค่าฐานจากคลิป")
+    r.add_argument("--show-result", action="store_true", help="แสดงผลโปรแกรม (PERFECT/BAD/คำแนะนำ) ให้ผู้เล่นเห็นระหว่างบันทึก (ค่าเริ่มต้น: ซ่อน)")
+    r.add_argument("--yes", action="store_true", help="ไม่ต้องรอกด Enter ก่อนเปิดกล้อง")
     r.add_argument("--list-labels", action="store_true", help=argparse.SUPPRESS)
     r.set_defaults(fn=cmd_record)
     p = sub.add_parser("pack", help="สร้างแพ็กเกจให้เทรนเนอร์ (ไม่มีผลโปรแกรม)", description="รวมวิดีโอ + หน้าเว็บแบบประเมิน (เปิดไฟล์นี้.html) "
                        "เป็นโฟลเดอร์และ zip เดียว ไฟล์ที่ส่งไม่มีผลโปรแกรมใดๆ")
     p.add_argument("sessions", nargs="*", help="โฟลเดอร์เซสชัน (หลายอันได้)")
-    p.add_argument("--all", action="store_true", help=f"ใช้ทุกเซสชันใน {STUDY_DIR}/")
+    p.add_argument("--all", action="store_true", help="ใช้ทุกเซสชันจริงใน trainer_study/ (ไม่รวมเซสชันซ้อมใน _practice/)")
+    p.add_argument("--include-practice", action="store_true", help="รวมเซสชันซ้อม (คลิป) ด้วย — ใช้ทดสอบระบบเท่านั้น")
     p.add_argument("--study-dir", default=STUDY_DIR)
     p.add_argument("--out", default=None, help="โฟลเดอร์ปลายทาง (ค่าเริ่มต้น trainer_study/pack_วันเวลา)")
     p.add_argument("--no-zip", action="store_true", help="ไม่สร้างไฟล์ zip")
     p.set_defaults(fn=cmd_pack)
-    c = sub.add_parser("compare", help="เทียบคำตอบเทรนเนอร์กับผลโปรแกรม", description="จับคู่ trainer_answers.json กับผลโปรแกรม ออกรายงาน HTML/CSV + สรุปในคอนโซล")
+    c = sub.add_parser("compare", help="เทียบคำตอบเทรนเนอร์กับผลโปรแกรม", description="จับคู่ trainer_answers.json กับผลโปรแกรม (เลือกเซสชันตาม pack_id เอง) ออกรายงาน HTML/CSV + สรุปในคอนโซล")
     c.add_argument("sessions", nargs="*", help="โฟลเดอร์เซสชัน (หลายอันได้)")
     c.add_argument("--answers", required=True, help="ไฟล์ trainer_answers.json ที่เทรนเนอร์ส่งกลับมา")
-    c.add_argument("--all", action="store_true", help=f"ใช้ทุกเซสชันใน {STUDY_DIR}/")
+    c.add_argument("--all", action="store_true", help="ใช้ทุกเซสชันจริงใน trainer_study/ (ปกติไม่ต้องระบุ: เลือกตาม pack_id ในไฟล์คำตอบเอง)")
+    c.add_argument("--include-practice", action="store_true", help="รวมเซสชันซ้อม (คลิป) ด้วย")
     c.add_argument("--study-dir", default=STUDY_DIR)
     c.add_argument("--out", default=None, help="โฟลเดอร์รายงาน (ค่าเริ่มต้น trainer_study/compare_วันเวลา)")
     c.set_defaults(fn=cmd_compare)

@@ -892,8 +892,8 @@ def main(argv=None, source=None):
                     cv2.imshow(WINDOW, app.draw(frame, raw, ctrl, t))
                     key = cv2.waitKey(1) & 0xFF
                     on_key = getattr(app, "on_key", None)     # hook เสริม (ปิดเป็นค่าเริ่มต้น: App เองไม่มี on_key) — trainer_session.py ใช้รับปุ่มตัวเลข
-                    if on_key is not None and key != 255:
-                        on_key(key)
+                    if on_key is not None and key != 255 and on_key(key):
+                        key = 255                              # hook คืน True = ปุ่มนี้ถูกใช้แล้ว ไม่ส่งต่อ (เช่น Space ตอนบันทึกให้เทรนเนอร์)
                     if key == ord("q"):
                         break
                     if key == ord("c") and app.state not in ("MENU",):

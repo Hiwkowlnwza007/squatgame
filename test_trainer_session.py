@@ -116,6 +116,7 @@ def main() -> int:
     tmp_ctx = tempfile.TemporaryDirectory()
     tmp = Path(tmp_ctx.name)
     study = tmp / "study"
+    prac = study / ts.PRACTICE_SUBDIR                      # เซสชันที่ source เป็นคลิปลง _practice/ อัตโนมัติ
 
     # ---------- 0) --help / error ภาษาไทย ----------
     rc, out, err = run_cli(["--help"])
@@ -135,8 +136,8 @@ def main() -> int:
 
     # ---------- 1) record กับคลิป (Calibrate ปกติ ไม่มี game turns) ----------
     rc, out, err = run_cli(["record", "--name", "ผู้เล่น ทดสอบ", "--source", REPLAY_CLIP, "--headless", "--out-dir", str(study)])
-    sess = [p for p in study.iterdir() if p.is_dir()]
-    check("record คลิปจริง: exit 0 และได้โฟลเดอร์เซสชันเดียว (ชื่อมีชื่อผู้เล่น+วันเวลา)", rc == 0 and len(sess) == 1 and sess[0].name.startswith("ผู้เล่น_ทดสอบ_"), (rc, [p.name for p in sess]))
+    sess = [p for p in prac.iterdir() if p.is_dir()]
+    check("record คลิปจริง: exit 0 และได้โฟลเดอร์เซสชันเดียว (ชื่อมีชื่อผู้เล่น+วันเวลา) ใน _practice/", rc == 0 and len(sess) == 1 and sess[0].name.startswith("ผู้เล่น_ทดสอบ_"), (rc, [p.name for p in sess]))
     s1 = sess[0]
     for f in (ts.VIDEO_NAME, ts.RESULTS_NAME, "squat_criteria_snapshot.py"):
         check(f"เซสชันมีไฟล์ {f}", (s1 / f).is_file())
@@ -194,7 +195,7 @@ def main() -> int:
         return on_read
     rc, out, err = record_with(["--name", "ปิดกลางทาง", "--source", SHORT_CLIP, "--headless", "--auto-baseline", "--out-dir", str(study)],
                                lambda: LimitSource(SHORT_CLIP, limit=250, exc=KeyboardInterrupt, on_read=labels(cap_rec)), cap_rec)
-    s2 = sorted(p for p in study.iterdir() if p.name.startswith("ปิดกลางทาง_"))[0]
+    s2 = sorted(p for p in prac.iterdir() if p.name.startswith("ปิดกลางทาง_"))[0]
     R2 = load_results(s2)
     check("ปิดกลางทาง (Ctrl+C) ยังบันทึกครบ: exit 0, finished=True, มี video.mp4 ที่เปิดอ่านได้",
           rc == 0 and R2["finished"] and read_frame(s2 / ts.VIDEO_NAME, 10) is not None, (rc, R2["finished"]))
@@ -204,7 +205,7 @@ def main() -> int:
     # ข้อผิดพลาดกลางทาง (RuntimeError) ก็ยังบันทึก
     rc, out, err = record_with(["--name", "พังกลางทาง", "--source", SHORT_CLIP, "--headless", "--auto-baseline", "--out-dir", str(study)],
                                lambda: LimitSource(SHORT_CLIP, limit=120, exc=RuntimeError))
-    s3 = sorted(p for p in study.iterdir() if p.name.startswith("พังกลางทาง_"))[0]
+    s3 = sorted(p for p in prac.iterdir() if p.name.startswith("พังกลางทาง_"))[0]
     R3 = load_results(s3)
     check("ตัวตรวจพังกลางทาง: exit 1 แต่ผลและวิดีโอที่มีอยู่ถูกบันทึก (finished=True + บันทึกหมายเหตุ)",
           rc == 1 and R3["finished"] and (s3 / ts.VIDEO_NAME).is_file() and any("RuntimeError" in n for n in R3["notes"]), (rc, R3["notes"]))
@@ -213,17 +214,17 @@ def main() -> int:
     rec_u = ts.Recorder(tmp / "unit", "u", "x", [], False)
     App = ts._make_rec_app(sd.App, rec_u)
     fake = App.__new__(App)
-    App.on_key(fake, ord("3"))
+    r3 = App.on_key(fake, ord("3"))
     a1 = rec_u.label
     App.on_key(fake, ord("x"))
     App.on_key(fake, ord("9"))
-    check("  กด 3 → ท่าที่สั่ง=3; กด x/9 → ไม่เปลี่ยน", a1 == 3 and rec_u.label == 3, (a1, rec_u.label))
+    check("  กด 3 → ท่าที่สั่ง=3 (ไม่กินปุ่ม); กด x/9 → ไม่เปลี่ยน", a1 == 3 and rec_u.label == 3 and not r3, (a1, rec_u.label))
     rec_u.finish()
 
     # ---------- 3) pack: ไม่มีผลโปรแกรมรั่ว ----------
     pk = tmp / "pack"
-    rc, out, err = run_cli(["pack", "--all", "--study-dir", str(study), "--out", str(pk)])
-    check("pack --all: exit 0 และสร้างโฟลเดอร์ + zip", rc == 0 and (pk / "เปิดไฟล์นี้.html").is_file() and Path(str(pk) + ".zip").is_file(), err[-120:])
+    rc, out, err = run_cli(["pack", "--all", "--include-practice", "--study-dir", str(study), "--out", str(pk)])
+    check("pack --all --include-practice: exit 0 และสร้างโฟลเดอร์ + zip", rc == 0 and (pk / "เปิดไฟล์นี้.html").is_file() and Path(str(pk) + ".zip").is_file(), err[-120:])
     check("pack: มีวิดีโอ + อ่านก่อน.txt (คำอธิบาย 3 ขั้น)", (pk / "videos").is_dir() and "ทำ 3 ขั้น" in (pk / "อ่านก่อน.txt").read_text(encoding="utf-8"))
     html_txt = (pk / "เปิดไฟล์นี้.html").read_text(encoding="utf-8")
     m = re.search(r"const DATA = (\{.*?\});\nconst KEY", html_txt, re.S)
@@ -245,7 +246,7 @@ def main() -> int:
     check("zip มีหน้าเว็บ + อ่านก่อน + วิดีโอ และไม่มี results.json/ไฟล์เกณฑ์", any(n.endswith("เปิดไฟล์นี้.html") for n in names) and any(n.endswith(".mp4") for n in names)
           and not any("results" in n or "snapshot" in n for n in names), names)
     check("pack: ไม่มี CDN/ลิงก์ภายนอกในหน้าเว็บ (ออฟไลน์ได้)", not re.search(r"https?://", html_txt))
-    rc, out, err = run_cli(["pack", "--all", "--study-dir", str(study), "--out", str(pk)])
+    rc, out, err = run_cli(["pack", "--all", "--include-practice", "--study-dir", str(study), "--out", str(pk)])
     check("pack ลงโฟลเดอร์ที่มีไฟล์อยู่แล้ว → ปฏิเสธ (ไม่ทับ)", rc == 2 and "มีไฟล์อยู่แล้ว" in err)
 
     # ---------- 4) compare กับคำตอบสังเคราะห์ ----------
@@ -277,7 +278,14 @@ def main() -> int:
         """reps_spec: [(rep_id, penalty_ids, {9: issues-text, 11: ...})] สร้างเซสชันสังเคราะห์"""
         reps_ = []
         for rid, pen, issues in reps_spec:
-            checks = [{"id": i, "name": f"ข้อ{i}", "ok": i not in pen, "confidence": "high", "value": 0.1 * i,
+            def val(i):
+                txt = issues.get(i, "")
+                if i == 9:
+                    return -0.15 if "ลึกเกิน" in txt else (0.12 if i in pen else 0.0)
+                if i == 11:
+                    return 0.3 if "ชิด" in txt else (1.6 if i in pen else 0.9)
+                return 0.1 * i
+            checks = [{"id": i, "name": f"ข้อ{i}", "ok": i not in pen, "confidence": "high", "value": val(i),
                        "issues": [issues[i]] if i in issues else [], "span_s": None} for i in range(1, 12)]
             reps_.append({"rep_id": rid, "correct": not pen, "penalty_ids": pen, "checks": checks, "instructed_name": None})
         return {"_key": key, "_folder": tmp, "player": key, "reps": reps_,
@@ -311,8 +319,8 @@ def main() -> int:
     check("compare สังเคราะห์: รวม ตรงกัน 3 (ครั้ง 1,2,8) / false alarm 1 (ครั้ง 3) / miss 1 (ครั้ง 7) / ชนิดไม่ตรงแต่รวมตรง (ครั้ง 4) → agree 4",
           o == {"agree": 4, "false_alarm": 1, "miss": 1}, o)
     check("  ไม่แน่ใจ 1 แยกไว้ไม่นับ, ยังไม่ตอบ = A6 + B ทั้ง 2 ครั้ง = 3", res["unsure"] == 1 and res["unanswered"] == 3, (res["unsure"], res["unanswered"]))
-    check("  รายข้อ เข่า: ตรงกัน (A1 ทั้งคู่ไม่, A2 ทั้งคู่ใช่, A3,A4,A7 ไม่) → agree 5 miss 0 false alarm 0 (A8 ไม่ระบุข้อไม่นับ)",
-          cs["knee"] == {"agree": 5, "false_alarm": 0, "miss": 0}, cs["knee"])
+    check("  รายข้อ เข่า: เทรนเนอร์ว่าผิด 1 / โปรแกรมจับได้ 1 / ทั้งคู่ 1 — ไม่มีคีย์ 'agree' (ไม่นับครั้งที่ทั้งสองฝ่ายว่าไม่ผิด) (A8 ไม่ระบุข้อไม่นับ)",
+          cs["knee"] == {"trainer": 1, "program": 1, "both": 1, "false_alarm": 0, "miss": 0} and "agree" not in cs["knee"], cs["knee"])
     check("  รายข้อ ตื้น: A3 โปรแกรมหัก เทรนเนอร์ไม่ติ๊ก = false alarm; A4 เทรนเนอร์ติ๊กตื้น โปรแกรมไม่ใช่ = miss",
           cs["shallow"]["false_alarm"] == 1 and cs["shallow"]["miss"] == 1, cs["shallow"])
     check("  รายข้อ ลึกเกิน: A4 โปรแกรมหักลึกเกิน เทรนเนอร์ไม่ติ๊ก = false alarm", cs["deep"]["false_alarm"] == 1 and cs["deep"]["miss"] == 0, cs["deep"])
@@ -375,8 +383,9 @@ setTimeout(function(){
         # ส่งไฟล์ที่ได้จากหน้าเว็บจริงเข้า compare ได้
         ap2 = tmp / "from_html.json"
         ap2.write_text(json.dumps(out_json, ensure_ascii=False), encoding="utf-8")
-        rc, out, err = run_cli(["compare", "--answers", str(ap2), "--all", "--study-dir", str(study), "--out", str(tmp / "cmp2")])
-        check("compare รับไฟล์ที่ได้จากหน้าเว็บจริง (ตอบไม่ครบก็ไม่พัง, บอกจำนวนที่ยังไม่ตอบ)", rc == 0 and "ยังไม่ได้ตอบ" in out, err[-100:])
+        rc, out, err = run_cli(["compare", "--answers", str(ap2), "--study-dir", str(study), "--out", str(tmp / "cmp2")])
+        check("compare รับไฟล์ที่ได้จากหน้าเว็บจริง (ไม่ระบุเซสชัน: เลือกจาก pack_id/manifest เอง, ตอบไม่ครบก็ไม่พัง)",
+              rc == 0 and "ยังไม่ได้ตอบ" in out and "เลือกจาก pack_id" in out, (out[:200], err[-100:]))
         shot = tmp / "shot.png"
         subprocess.run([str(EDGE), "--headless", "--disable-gpu", "--window-size=900,1300", "--virtual-time-budget=6000", f"--screenshot={shot}", probe.as_uri()],
                        capture_output=True, timeout=120)
@@ -388,6 +397,405 @@ setTimeout(function(){
             shutil.copy2(shot, Path(keep) / "trainer_page.png")
     else:
         print("[SKIP] ไม่พบ Edge — ข้ามการทดสอบหน้า HTML ด้วยเบราว์เซอร์")
+
+    # ====================== รอบแก้ตามรายงาน reviewer (ส่วน 1) ======================
+    # ---------- A) ลอนเชอร์/คำสั่ง: ไม่มี py -3.12, STUDY_DIR ไม่ขึ้นกับ cwd ----------
+    docs = {n: (HERE / n).read_text(encoding="utf-8") for n in ("TRAINER_STUDY.md", "trainer_session.py")}
+    check("ไม่มี 'py -3.12' ใน TRAINER_STUDY.md / trainer_session.py (เครื่องผู้ใช้ py -3.12 ไม่มี cv2) — ใช้ .\\.venv\\Scripts\\python.exe",
+          all("py -3.12" not in t for t in docs.values()) and ".\\.venv\\Scripts\\python.exe trainer_session.py" in docs["TRAINER_STUDY.md"],
+          [n for n, t in docs.items() if "py -3.12" in t])
+    rc, out, err = run_cli(["--help"])
+    check("  --help (epilog) ใช้ .venv ไม่ใช่ py -3.12", ".venv" in out and "py -3.12" not in out)
+    for n, must in (("trainer_record.cmd", ("--name", "set /p", "pause", "record")), ("trainer_pack.cmd", ("pack --all", "pause")), ("trainer_compare.cmd", ("compare --answers", "set /p", "pause"))):
+        raw = (HERE / n).read_bytes() if (HERE / n).is_file() else b""
+        cmdtxt = raw.decode("ascii", errors="replace")
+        check(f"  {n}: ไฟล์ ASCII ล้วน (ไม่มีภาษาไทยใน .cmd), cd /d %~dp0, ใช้ .venv\\Scripts\\python.exe, มี {', '.join(must)}",
+              bool(raw) and raw.isascii() and 'cd /d "%~dp0"' in cmdtxt and ".venv\\Scripts\\python.exe" in cmdtxt and all(m in cmdtxt for m in must) and b"\r\n" in raw, n)
+    check("STUDY_DIR เป็นพาธเต็มใน HERE/trainer_study (ไม่ขึ้นกับ cwd) และ default ของ --study-dir/--out-dir ตรงกัน",
+          Path(ts.STUDY_DIR).is_absolute() and Path(ts.STUDY_DIR) == HERE / "trainer_study"
+          and ts.build_parser().parse_args(["pack", "--all"]).study_dir == ts.STUDY_DIR
+          and ts.build_parser().parse_args(["record", "--name", "x"]).out_dir == ts.STUDY_DIR, ts.STUDY_DIR)
+
+    # ---------- B) pack: ไม่รวมเซสชันซ้อม, แสดงรายการ, manifest, pack_id, เลขวิดีโอต่อเนื่อง ----------
+    st2 = tmp / "study2"
+    import shutil
+    live_dir = st2 / "สมชาย_20260101_000000"
+    shutil.copytree(s1, live_dir)
+    rj = json.loads((live_dir / ts.RESULTS_NAME).read_text(encoding="utf-8"))
+    rj["session_kind"], rj["live_camera"], rj["player"] = "live", True, "คนจริง"
+    (live_dir / ts.RESULTS_NAME).write_text(json.dumps(rj, ensure_ascii=False), encoding="utf-8")
+    (st2 / "_practice").mkdir()
+    shutil.copytree(s2, st2 / "_practice" / s2.name)
+    pk2 = tmp / "pack2"
+    rc, out, err = run_cli(["pack", "--all", "--study-dir", str(st2), "--out", str(pk2)])
+    d2 = re.search(r"const DATA = (\{.*?\});\nconst KEY", (pk2 / "เปิดไฟล์นี้.html").read_text(encoding="utf-8"), re.S)
+    pdata = json.loads(d2.group(1).replace("<\\/", "</")) if d2 else {"players": []}
+    check("pack --all ไม่รวมเซสชันซ้อม (_practice/): มีแต่คนจริง 1 คน", rc == 0 and [p["name"] for p in pdata["players"]] == ["คนจริง"], (rc, [p["name"] for p in pdata["players"]], err[-100:]))
+    check("pack พิมพ์รายการเซสชันก่อนสร้าง (ชื่อโฟลเดอร์ + [จริง])", live_dir.name in out and "[จริง]" in out and s2.name not in out, out[:300])
+    mf_path = st2 / "pack2.manifest.json"
+    mf = json.loads(mf_path.read_text(encoding="utf-8")) if mf_path.is_file() else {}
+    check("pack เขียน manifest.json ฝั่งทีม (อยู่นอกแพ็กเกจ/นอก zip) มี pack_id + รายการเซสชัน; pack_id เดียวกับที่ฝังในหน้าเว็บ",
+          mf.get("pack_id") == pdata.get("pack_id") and [e_["key"] for e_ in mf.get("sessions", [])] == [live_dir.name]
+          and not (pk2 / "pack2.manifest.json").exists() and not any("manifest" in n for n in zipfile.ZipFile(str(pk2) + ".zip").namelist()), mf)
+    rc, out, err = run_cli(["pack", "--all", "--include-practice", "--study-dir", str(st2), "--out", str(tmp / "pack3")])
+    check("pack --all --include-practice รวมเซสชันซ้อมด้วย (ต้องขอเอง)", rc == 0 and s2.name in out and "[ซ้อม" in out, out[:200])
+    # compare เลือกเซสชันเองจาก pack_id (ไม่ต้องใส่ --all / โฟลเดอร์)
+    ans_p = {"pack_id": pdata["pack_id"], "trainer": "t", "answers": [{"player_key": live_dir.name, "rep_id": r["rep_id"], "verdict": "correct", "wrong_kinds": []} for r in rj["reps"]]}
+    (tmp / "ans_p.json").write_text(json.dumps(ans_p, ensure_ascii=False), encoding="utf-8")
+    rc, out, err = run_cli(["compare", "--answers", str(tmp / "ans_p.json"), "--study-dir", str(st2), "--out", str(tmp / "cmp_p")])
+    rep_json = json.loads((tmp / "cmp_p" / "report.json").read_text(encoding="utf-8")) if (tmp / "cmp_p" / "report.json").is_file() else {}
+    check("compare เลือกเซสชันจาก pack_id เอง: ไม่ใช้เซสชันซ้อม ไม่มีคำตอบกำพร้า", rc == 0 and [p["name"] for p in rep_json.get("players", [])] == ["คนจริง"] and not rep_json.get("orphan_answers"), (rc, out[:200], err[-100:]))
+    rc, out, err = run_cli(["compare", "--answers", str(tmp / "ans_p.json"), "--all", "--include-practice", "--study-dir", str(st2), "--out", str(tmp / "cmp_p2")])
+    check("compare ใส่ --all เอง (ไม่ตรงกับแพ็กเกจ) → เตือนว่าเซสชันไม่ตรง pack", rc == 0 and "ไม่ตรงกับที่ใช้สร้างแพ็กเกจ" in err, err[-160:])
+    # วิดีโอเลขต่อเนื่อง ไม่มีช่องว่าง แม้ข้ามเซสชันที่ไม่มีครั้ง
+    st3 = tmp / "study3"
+    for i, nm in enumerate(("a1", "b_noreps", "c3")):
+        d = st3 / nm
+        shutil.copytree(s2, d)
+        r_ = json.loads((d / ts.RESULTS_NAME).read_text(encoding="utf-8"))
+        r_["session_kind"], r_["live_camera"], r_["player"] = "live", True, nm
+        if nm == "b_noreps":
+            r_["reps"] = []
+        (d / ts.RESULTS_NAME).write_text(json.dumps(r_, ensure_ascii=False), encoding="utf-8")
+    rc, out, err = run_cli(["pack", "--all", "--study-dir", str(st3), "--out", str(tmp / "pack4"), "--no-zip"])
+    vids = sorted(f.name for f in (tmp / "pack4" / "videos").iterdir())
+    check("pack: ชื่อวิดีโอเลขต่อเนื่อง p1,p2 (ข้ามเซสชันที่ไม่มีครั้ง ไม่เหลือช่องว่าง p2 หาย)", rc == 0 and vids == ["p1.mp4", "p2.mp4"], (vids, err[-100:]))
+    # ช่วงของแต่ละครั้งไม่ซ้อนกัน
+    fake_rs = {"t0": 0.0, "reps": [{"rep_id": 1, "t_start_s": 1.0, "t_end_s": 3.0}, {"rep_id": 2, "t_start_s": 3.2, "t_end_s": 5.0},
+                                   {"rep_id": 3, "t_start_s": 5.1, "t_end_s": 7.0}]}
+    sp = ts._rep_spans(fake_rs, 7.2)
+    check("ช่วงวิดีโอของครั้งที่ติดกันไม่ซ้อนทับกัน (รอยต่อกึ่งกลาง) และครอบช่วงจริงของแต่ละครั้ง; ครั้งสุดท้ายไม่เกินความยาววิดีโอ",
+          all(sp[i]["end"] <= sp[i + 1]["start"] + 0.01 for i in range(2)) and sp[0]["start"] <= 1.0 and sp[0]["end"] >= 3.0 - 0.01 * 0
+          and sp[2]["end"] <= 7.2 and sp[1]["start"] <= 3.2 and sp[1]["end"] >= 5.0 - 0.15, sp)
+
+    # ---------- C) ffmpeg: อยู่คนละกลุ่มโปรเซส, fragmented, พังแล้วไม่ลบ, คิวเล็ก/ย่อภาพก่อนเข้าคิว ----------
+    def mk_frames(n, w=320, h=180):
+        rng = np.random.default_rng(1)
+        return [rng.integers(0, 255, (h, w, 3), dtype=np.uint8) for i in range(n)]    # สัญญาณสุ่ม: บีบอัดไม่ได้ ไฟล์จึงโตจริง
+    sv = ts.SessionVideo(tmp / "vt" / "video.mp4", 30.0, blocking=True) if (tmp / "vt").mkdir() is None else None
+    for i, fr in enumerate(mk_frames(170)):
+        sv.put(i / 30.0, fr)
+    import time as _t
+    t_w = _t.time()
+    while not (sv.path.with_name("video.mp4.part").is_file() and sv.path.with_name("video.mp4.part").stat().st_size > 20000) and _t.time() - t_w < 15:
+        _t.sleep(0.1)
+    _t.sleep(1.0)
+    proc_ok = sv._proc is not None
+    flags = None
+    if proc_ok and os.name == "nt":
+        import ctypes
+        flags = True
+    check("ffmpeg เริ่มด้วย CREATE_NEW_PROCESS_GROUP (Ctrl+C ที่คอนโซลไม่ฆ่า ffmpeg)", "CREATE_NEW_PROCESS_GROUP" in Path(HERE / "trainer_session.py").read_text(encoding="utf-8") and proc_ok)
+    # ขณะยังเขียนอยู่ ไฟล์ .part อ่านได้ (fragmented) — จำลอง 'โปรแกรมถูกฆ่ากลางทาง'
+    snap = tmp / "vt" / "snap.mp4"
+    shutil.copy2(sv.path.with_name("video.mp4.part"), snap)
+    cap_ = cv2.VideoCapture(str(snap))
+    n_snap = 0
+    while cap_.read()[0]:
+        n_snap += 1
+    cap_.release()
+    check("fragmented mp4: สำเนา .part กลางทาง (ยังไม่ปิดไฟล์) เล่นได้ > 0 เฟรม", n_snap > 0, n_snap)
+    # ffmpeg พังกลางทาง → ไม่ลบ เก็บเป็น video_partial.mp4 + แจ้ง error
+    sv._proc.kill()
+    for i, fr in enumerate(mk_frames(30), start=170):
+        sv.put(i / 30.0, fr)
+    sv.finish()
+    cap_ = cv2.VideoCapture(str(tmp / "vt" / ts.PARTIAL_NAME))
+    n_part = 0
+    while cap_.read()[0]:
+        n_part += 1
+    cap_.release()
+    check("ffmpeg พังกลางทาง: ไม่ลบไฟล์ → video_partial.mp4 เล่นได้ มี error บอก ไม่เหลือ .part และไม่มี video.mp4 ปลอม",
+          n_part > 0 and sv.error and not (tmp / "vt" / "video.mp4.part").exists() and not (tmp / "vt" / "video.mp4").exists() and sv.partial_path is not None, (n_part, sv.error))
+    # จบปกติ → mp4 faststart (moov ก่อน mdat) เล่นได้ครบ
+    sv2 = ts.SessionVideo(tmp / "vt2" / "video.mp4", 30.0, blocking=True) if (tmp / "vt2").mkdir() is None else None
+    for i, fr in enumerate(mk_frames(60)):
+        sv2.put(i / 30.0, fr)
+    sv2.finish()
+    raw2 = (tmp / "vt2" / "video.mp4").read_bytes()
+    check("จบปกติ: video.mp4 faststart (moov อยู่ก่อน mdat) ไม่มีไฟล์ .part/.remux เหลือ และเล่นครบ 60 เฟรม",
+          0 < raw2.find(b"moov") < raw2.find(b"mdat") and not list((tmp / "vt2").glob("*.part")) and not list((tmp / "vt2").glob("*.remux"))
+          and int(cv2.VideoCapture(str(tmp / "vt2" / "video.mp4")).get(cv2.CAP_PROP_FRAME_COUNT)) >= 59, sv2.n_written)
+    # คิว: เล็ก (30) + ย่อก่อนเข้าคิว + ทิ้งเฟรมแล้วแจ้ง
+    sv3 = ts.SessionVideo(tmp / "vt3" / "video.mp4", 30.0, blocking=False) if (tmp / "vt3").mkdir() is None else None
+    orig_write = sv3._write
+    sv3._write = lambda *a_: _t.sleep(0.5)                  # ทำให้เธรดเขียนช้าจนคิวเต็ม
+    big = np.zeros((1080, 1920, 3), np.uint8)
+    for i in range(60):
+        sv3.put(i / 30.0, big)
+    held = list(sv3.q.queue)
+    check("คิววิดีโอ: ขนาดคิว <= 30 เฟรม และเฟรมในคิวถูกย่อแล้ว (ด้านยาว <= 960) ไม่ถือภาพ 1080p เต็ม", sv3.q.maxsize <= 30 and held and all(max(f.shape[:2]) <= 960 for _, f in held), (sv3.q.maxsize, held[0][1].shape if held else None))
+    check("  ทิ้งเฟรมเมื่อคิวเต็ม (กล้องสด) และนับ dropped > 0", sv3.dropped > 0, sv3.dropped)
+    rec_w = ts.Recorder(tmp / "recw", "w", "x", [], True)
+    rec_w.video = sv3
+    prob = rec_w.video_problem()
+    buf_err = io.StringIO()
+    with redirect_stderr(buf_err):
+        rec_w._video_warn()
+    check("เฟรมถูกทิ้ง → video_problem() บอก 'วิดีโอมีปัญหา: ทิ้ง n เฟรม' และคอนโซลเตือน", prob and "วิดีโอมีปัญหา" in prob and "ทิ้ง" in prob and "คำเตือนวิดีโอ" in buf_err.getvalue(), (prob, buf_err.getvalue()[:80]))
+    class FakeApp:
+        state, last_t = "PLAY", 5.0
+        tracker = type("T", (), {"rep_count": 0})()
+        calib = type("C", (), {"message": ""})()
+        tt = sd.ThaiText()
+    rec_w.t0 = 0.0
+    strip_h = 136
+    img_w = rec_w.compose(np.zeros((300, 640, 3), np.uint8), FakeApp())[300:]
+    red_px = int(((img_w[..., 2] > 200) & (img_w[..., 1] < 60) & (img_w[..., 0] < 60)).sum())
+    check("แถบ REC แสดงคำเตือนวิดีโอสีแดงบนหน้าจอ", red_px > 100, red_px)
+    sv3._write = orig_write
+    sv3.finish()
+    rec_w.video = None
+    rec_w.finish()
+    # ข้อความ error ของการเขียนวิดีโอ
+    sv4 = ts.SessionVideo(tmp / "vt4" / "video.mp4", 30.0, blocking=True) if (tmp / "vt4").mkdir() is None else None
+    sv4.put(0.0, mk_frames(1)[0])
+    _t.sleep(1.0)
+    sv4._proc.kill()
+    for i in range(1, 40):
+        sv4.put(i / 30.0, mk_frames(1)[0])
+    sv4.finish()
+    rec_w2 = ts.Recorder(tmp / "recw2", "w2", "x", [], True)
+    rec_w2.video = sv4
+    check("เขียนวิดีโอพัง → video_problem() แสดงข้อความ error", (rec_w2.video_problem() or "").startswith("วิดีโอมีปัญหา"), rec_w2.video_problem())
+    rec_w2.video = None
+    rec_w2.finish()
+
+    # ---------- D) Ctrl+C จริง: ส่ง CTRL_BREAK ให้ทั้งกลุ่มโปรเซสของ record (เหมือนกด Ctrl+C ที่คอนโซล) ----------
+    if os.name == "nt":
+        import signal
+        wrapper = tmp / "ctrlc_wrapper.py"
+        wrapper.write_text(f"""import os, sys, signal, time
+sys.path.insert(0, {str(HERE)!r}); os.chdir({str(HERE)!r})
+signal.signal(signal.SIGBREAK, signal.default_int_handler)     # CTRL_BREAK -> KeyboardInterrupt (เหมือน Ctrl+C ของ Python)
+import squat_detector as sd
+_o = sd.FileSource.read
+def slow(self):
+    time.sleep(0.03)                                            # ทำให้เล่นคลิปแบบเกือบเรียลไทม์ จะได้มีเวลากด Ctrl+C
+    return _o(self)
+sd.FileSource.read = slow
+import trainer_session as ts
+sys.exit(ts.main(sys.argv[1:]))
+""", encoding="utf-8")
+        cc_dir = tmp / "cc"
+        cc_log = tmp / "cc_out.txt"                       # ผลลัพธ์ลงไฟล์ (ไม่ใช่ PIPE: log ของ MediaPipe เยอะ ท่อเต็มแล้วลูกค้างได้)
+        with open(cc_log, "wb") as cc_f:
+            pr = subprocess.Popen([sys.executable, str(wrapper), "record", "--name", "ctrlc", "--source", REPLAY_CLIP, "--headless", "--out-dir", str(cc_dir)],
+                                  stdout=cc_f, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+        t_w = _t.time()
+        res_f = None
+        while _t.time() - t_w < 150 and pr.poll() is None:
+            cand = list((cc_dir / "_practice").glob("*/results.json")) if (cc_dir / "_practice").is_dir() else []
+            if cand:
+                try:
+                    if len(json.loads(cand[0].read_text(encoding="utf-8")).get("reps", [])) >= 2:
+                        res_f = cand[0]
+                        break
+                except ValueError:
+                    pass
+            _t.sleep(0.5)
+        if pr.poll() is None and res_f is not None:
+            _t.sleep(1.0)
+            pr.send_signal(signal.CTRL_BREAK_EVENT)
+        try:
+            pr.wait(timeout=90)
+        except subprocess.TimeoutExpired:
+            pr.kill()
+        pr_out = cc_log.read_text(encoding="utf-8", errors="replace") if pr.returncode is not None else "(timeout)"
+        folder_cc = res_f.parent if res_f else None
+        vfile = folder_cc / ts.VIDEO_NAME if folder_cc else None
+        n_cc, fps_cc = 0, 30.0
+        if vfile and vfile.is_file():
+            cap_ = cv2.VideoCapture(str(vfile))
+            fps_cc = cap_.get(cv2.CAP_PROP_FPS) or 30.0
+            while cap_.read()[0]:
+                n_cc += 1
+            cap_.release()
+        Rcc = load_results(folder_cc) if folder_cc else {}
+        last_end = max([r["video_end_s"] for r in Rcc.get("reps", [])] or [0]) - ts.PAD_S
+        check("Ctrl+C จริง (CTRL_BREAK ถึงทั้งกลุ่ม): โปรแกรมจบเรียบร้อย exit 0 + ข้อความ 'กำลังบันทึกไฟล์ให้ครบ'", pr.returncode == 0 and "Ctrl+C" in pr_out, (pr.returncode, pr_out[-200:]))
+        check("  video.mp4 เปิดเล่นได้ ยาวกว่าครั้งสุดท้าย (ffmpeg ไม่ถูกฆ่า) และไม่มี .part/video_partial เหลือ",
+              n_cc > 30 and n_cc / fps_cc >= last_end - 0.5 and not list(folder_cc.glob("*.part")) and not (folder_cc / ts.PARTIAL_NAME).exists(), (n_cc, fps_cc, last_end))
+        check("  results.json: finished=True, มีครั้งที่ตรวจเจอ >= 2 และ video.file=video.mp4 ไม่มี error",
+              Rcc.get("finished") and len(Rcc.get("reps", [])) >= 2 and Rcc["video"]["file"] == ts.VIDEO_NAME and Rcc["video"]["error"] is None, Rcc.get("video"))
+    else:
+        print("[SKIP] ทดสอบ Ctrl+C จริง ต้องใช้ Windows")
+
+    # ---------- E) ปุ่ม: Space ไม่พักตัวตรวจ, Enter = นับด้วยมือ, ซ่อนผลโปรแกรม (จำลองปุ่มผ่าน cv2.waitKey) ----------
+    def run_keys(extra, schedule):
+        st_ = {"n": 0, "imgs": {}, "states": [], "last": None}
+        cap2: list = []
+        real = (cv2.namedWindow, cv2.imshow, cv2.waitKey, cv2.destroyAllWindows)
+        cv2.namedWindow = lambda *a_, **k_: None
+        cv2.destroyAllWindows = lambda *a_, **k_: None
+
+        def imshow(w_, img):
+            st_["last"] = img
+        cv2.imshow = imshow
+
+        def waitkey(ms):
+            n = st_["n"]
+            st_["n"] += 1
+            if cap2 and cap2[0].app is not None:
+                st_["states"].append(cap2[0].app.state)
+            st_["imgs"][n] = st_["last"]
+            return schedule.get(n, -1)
+        cv2.waitKey = waitkey
+        try:
+            rc_, o_, e_ = record_with(["--name", "keys", "--source", SHORT_CLIP, "--auto-baseline", "--out-dir", str(tmp / "keysdir")] + extra,
+                                      None, cap2)
+        finally:
+            cv2.namedWindow, cv2.imshow, cv2.waitKey, cv2.destroyAllWindows = real
+        return rc_, o_, e_, st_, (cap2[0] if cap2 else None)
+    sched = {5: ord("2"), 40: ord(" "), 41: ord(" "), 60: 13, 120: 10, 200: 13, 330: ord(" "), 380: 13}
+    rcA, oA, eA, stA, recA = run_keys([], sched)
+    check("จำลองกด Space หลายครั้ง: ตัวตรวจไม่เคยเข้า PAUSED และยังนับครั้งได้ (>=1)", rcA == 0 and recA is not None and "PAUSED" not in stA["states"] and len(recA.reps) >= 1, (rcA, set(stA["states"]), eA[-150:]))
+    check("  กด Enter 4 ครั้ง → presses 4 รายการ (เวลาเพิ่มขึ้น, label=2 ตามที่กด 2 ไว้) และบันทึกใน results.json",
+          recA is not None and len(recA.presses) == 4 and [p_["t"] for p_ in recA.presses] == sorted(p_["t"] for p_ in recA.presses) and all(p_["label"] == 2 for p_ in recA.presses)
+          and len(load_results(recA.folder)["presses"]) == 4, recA.presses if recA else None)
+    check("  แถบด้านล่างสูง 136 px และภาพที่แสดงสูงกว่าเฟรมกล้อง (ต่อแถบใต้ภาพ ไม่ทับ)", stA["last"] is not None and stA["last"].shape[0] >= 136 + 100, None if stA["last"] is None else stA["last"].shape)
+    fake_pause = type("FA", (), {"state": "PAUSED", "last_t": 2.0, "tracker": FakeApp.tracker, "calib": FakeApp.calib, "tt": FakeApp.tt})()
+    rec_p = ts.Recorder(tmp / "recp", "p", "x", [], False)
+    rec_p.t0 = 0.0
+    img_p = rec_p.compose(np.zeros((300, 640, 3), np.uint8), fake_pause)[300:]
+    orange = int(((abs(img_p[..., 0].astype(int) - 0) < 40) & (abs(img_p[..., 1].astype(int) - 165) < 40) & (img_p[..., 2] > 200)).sum())
+    check("compose มีกรณี PAUSED (ข้อความสีส้ม 'หยุดชั่วคราว') ไม่ตกไปแสดง 'ขั้น 1/3'", orange > 100, orange)
+    rec_p.finish()
+    # ซ่อนผลโปรแกรมจากผู้เล่น (ค่าเริ่มต้น) vs --show-result
+    rcB, oB, eB, stB, recB = run_keys(["--show-result"], {5: ord("2")})
+    def verdict_px(img):
+        if img is None:
+            return -1
+        reg = img[44:84, 10:300].astype(int)
+        b_, g_, r_ = reg[..., 0], reg[..., 1], reg[..., 2]
+        red = ((r_ > 235) & (g_ < 40) & (b_ < 40)).sum()
+        yel = ((r_ > 235) & (g_ > 235) & (b_ < 40)).sum()
+        grn = ((r_ < 40) & (g_ > 235) & (b_ < 40)).sum()
+        return int(red + yel + grn)
+    last_a, last_b = max(stA["imgs"]), max(stB["imgs"]) if stB["imgs"] else None
+    pa, pb = verdict_px(stA["imgs"].get(last_a)), verdict_px(stB["imgs"].get(last_b)) if last_b is not None else -1
+    check("--show-result ใช้ได้ (exit 0) และ 'แสดงผลโปรแกรม' (PERFECT/GOOD/BAD) บนภาพ ส่วนค่าเริ่มต้น 'ซ่อน' ไม่มีป้ายผลบนภาพผู้เล่น",
+          rcB == 0 and recB is not None and recB.show_result and pb > 30 and pa < 5, (rcB, pa, pb))
+    check("  ซ่อนผลเฉพาะบนจอ: results.json ยังเก็บผลครบเท่าเดิมทั้งสองโหมด (จำนวนครั้ง/penalty_ids ตรงกัน)",
+          recA is not None and recB is not None and [r["penalty_ids"] for r in recA.reps] == [r["penalty_ids"] for r in recB.reps] and len(recA.reps) >= 1,
+          ([r["penalty_ids"] for r in recA.reps], [r["penalty_ids"] for r in recB.reps]) if recA and recB else None)
+    # วิดีโอที่บันทึกต้องเป็นภาพดิบ (ไม่มีแถบ/ผลโปรแกรมติดมา): ขนาดวิดีโอ = สัดส่วนของคลิปต้นฉบับ
+    vsz = load_results(recA.folder)["video"]["size"] if recA else None
+    cl = cv2.VideoCapture(SHORT_CLIP)
+    cw, ch = cl.get(cv2.CAP_PROP_FRAME_WIDTH), cl.get(cv2.CAP_PROP_FRAME_HEIGHT)
+    cl.release()
+    check("วิดีโอเซสชันเป็นภาพดิบจากกล้อง (สัดส่วนเท่าคลิปต้นฉบับ ไม่รวมแถบสถานะ/ผลโปรแกรม)", vsz is not None and abs(vsz[0] / vsz[1] - cw / ch) < 0.02, (vsz, cw, ch))
+
+    # ---------- F) กล้องสด: --headless ปฏิเสธ + ถามก่อนเปิดกล้อง ----------
+    calls = []
+    real_probe, real_input = ts._probe_camera, __builtins__["input"] if isinstance(__builtins__, dict) else __builtins__.input
+    ts._probe_camera = lambda i: calls.append("probe") or False
+    rc, out, err = run_cli(["record", "--name", "x", "--source", "0", "--headless", "--out-dir", str(tmp / "nocam")])
+    check("record --source 0 --headless → ปฏิเสธ exit 2 + ข้อความไทย โดยไม่แตะกล้อง", rc == 2 and "--headless" in err and not calls, (rc, calls, err[:100]))
+    import builtins
+    builtins.input = lambda *a_: calls.append("input") or ""
+    rc, out, err = run_cli(["record", "--name", "x", "--source", "0", "--out-dir", str(tmp / "nocam")])
+    builtins.input = real_input
+    check("กล้องสด: พิมพ์ 'จะเปิดกล้อง 0 — กด Enter เพื่อเริ่ม (Ctrl+C ยกเลิก)' และรอ Enter 'ก่อน' ตรวจ/เปิดกล้อง",
+          calls[:2] == ["input", "probe"] and "จะเปิดกล้อง 0" in out and "กด Enter เพื่อเริ่ม" in out and "Ctrl+C ยกเลิก" in out, (calls, out[:120]))
+    calls.clear()
+    rc, out, err = run_cli(["record", "--name", "x", "--source", SHORT_CLIP, "--headless", "--auto-baseline", "--max-seconds", "1", "--out-dir", str(tmp / "nocam")])
+    check("source เป็นคลิป: ไม่ถามกด Enter และไม่ตรวจกล้อง", "จะเปิดกล้อง" not in out and not calls and rc == 0, (rc, calls))
+    ts._probe_camera = real_probe
+
+    # ---------- G) compare: ตารางไม่ตรงรายข้อ (รวมผิดทั้งคู่แต่คนละข้อ) + จำนวนครั้งที่กด Enter ----------
+    check("compare สังเคราะห์: cat_mismatch มี A3 false_alarm / A4 different (โปรแกรมลึกเกิน vs เทรนเนอร์ตื้น) / A7 miss — พร้อมค่าที่วัดได้",
+          {(m_["rep_id"], m_["type"]) for m_ in res["cat_mismatch"]} == {(3, "false_alarm"), (4, "different"), (7, "miss")}
+          and all(m_["v9"] is not None and m_["v11"] is not None for m_ in res["cat_mismatch"]), res["cat_mismatch"])
+    m4 = next(m_ for m_ in res["cat_mismatch"] if m_["rep_id"] == 4)
+    check("  A4: program_flags=['deep'] trainer_kinds=['shallow'] ค่าข้อ 9 ที่วัดได้ติดลบ (-0.15)", m4["program_flags"] == ["deep"] and m4["trainer_kinds"] == ["shallow"] and abs(m4["v9"] + 0.15) < 1e-9, m4)
+    check("  รายข้อ 'agree' ไม่นับครั้งที่ทั้งสองฝ่ายไม่ว่าผิดข้อนี้: ทุกข้อไม่มีคีย์ agree และ both <= min(trainer, program)",
+          all("agree" not in v_ and v_["both"] <= min(v_["trainer"], v_["program"]) for v_ in cs.values()), cs)
+    check("  คอนโซล: ข้อความรูปแบบ 'เทรนเนอร์ว่าผิดข้อนี้ N ครั้ง / โปรแกรมจับได้ M' + ตารางไม่ตรงรายข้อ + ผิดทั้งคู่แต่คนละข้อ",
+          "เทรนเนอร์ว่าผิด 1 ครั้ง / โปรแกรมจับได้" in txt and "ผิดทั้งคู่แต่คนละข้อ" in txt and "ไม่ตรงรายข้อ" in txt, txt[txt.find("รายข้อ"):][:300])
+    html_rep = ts.render_report_html(res)
+    check("  รายงาน HTML มีตารางไม่ตรงรายข้อ + ค่าที่วัด (ลึก -0.150 ม.)", "ผิดทั้งคู่แต่คนละข้อ" in html_rep and "-0.150" in html_rep)
+    # ทิศตื้น/ลึก กว้าง/แคบ ตัดสินจาก value ไม่ใช่ข้อความไทย
+    base_chk = lambda cid, val, txt_: {"id": cid, "value": val, "issues": [txt_], "ok": False}
+    f1 = ts.program_flags({"penalty_ids": [9], "checks": [base_chk(9, -0.2, "xxx shallow english")]})
+    f2 = ts.program_flags({"penalty_ids": [9], "checks": [base_chk(9, 0.2, "ย่อลึกเกินไป (ข้อความหลอก)")]})
+    f3 = ts.program_flags({"penalty_ids": [11], "checks": [base_chk(11, 0.3, "wide")]}, {"stance_ratio_min": 0.5, "stance_ratio_max": 1.25})
+    f4 = ts.program_flags({"penalty_ids": [11], "checks": [base_chk(11, 1.7, "ชิดกัน (ข้อความหลอก)")]})
+    check("program_flags ตัดสินทิศจาก value (ลึกเกิน=ติดลบ, เท้าแคบ=ต่ำกว่ากึ่งกลางช่วง) ไม่พึ่งข้อความไทยใน issues",
+          f1["deep"] and not f1["shallow"] and f2["shallow"] and not f2["deep"] and f3["narrow"] and not f3["wide"] and f4["wide"] and not f4["narrow"], (f1, f2, f3, f4))
+    # match_presses: กดแล้วไม่มีครั้งที่ตรวจเจอ = นับพลาด แยกตามท่าที่สั่ง
+    msess = {"t0": 0.0, "reps": [{"rep_id": 1, "t_start_s": 2.0, "t_end_s": 4.0, "instructed_label": 0},
+                                 {"rep_id": 2, "t_start_s": 8.0, "t_end_s": 10.0, "instructed_label": 2},
+                                 {"rep_id": 3, "t_start_s": 20.0, "t_end_s": 22.0, "instructed_label": 2}],
+             "presses": [{"t": 4.5, "label": 0}, {"t": 10.5, "label": 2}, {"t": 15.0, "label": 3}, {"t": 16.0, "label": 3}]}
+    mp = ts.match_presses(msess)
+    check("match_presses: กด 4 ครั้ง ตรง 2 ครั้ง; กดตอนไม่มีครั้งที่ตรวจเจอ 2 ครั้ง (label 3) = นับพลาด; ตรวจเจอแต่ไม่ได้กด 1 (ครั้งที่ 3)",
+          mp["n_pressed"] == 4 and mp["missed"] == 2 and mp["by_label"]["3"] == {"pressed": 2, "detected": 0, "missed": 2}
+          and mp["by_label"]["0"]["missed"] == 0 and mp["detected_without_press"] == 1, mp)
+    msess2 = dict(msess, presses=[])
+    mp0 = ts.match_presses(msess2)
+    check("  ไม่ได้กด Enter เลย → ไม่รายงานนับพลาด (detected_without_press=None)", mp0["n_pressed"] == 0 and mp0["detected_without_press"] is None and mp0["missed"] == 0, mp0)
+    mA = ts.compare_data({"answers": [], "player_notes": [{"player_key": "S", "total_reps": 7, "missing_note": "0:42 ทำจริงแต่ไม่อยู่ในรายการ"}]},
+                         [dict(msess, _key="S", player="S", th={}, calibration={}, reps=[dict(r, correct=True, penalty_ids=[], checks=[]) for r in msess["reps"]])])
+    cnt_txt = ts.render_console(mA)
+    check("compare: รวมจำนวนที่เทรนเนอร์นับจากวิดีโอเต็ม + ครั้งนอกรายการ + กด Enter vs โปรแกรมนับ ในคอนโซล",
+          mA["players"][0]["trainer_total"] == 7 and "กด Enter 4 / โปรแกรมนับ 3 / เทรนเนอร์นับ 7" in cnt_txt and "0:42" in cnt_txt, cnt_txt[cnt_txt.find("จำนวนครั้ง:"):][:300])
+
+    # ---------- H) หน้าเว็บเทรนเนอร์: วิดีโอเปิดไม่ได้ / วิดีโอเต็ม + จำนวนครั้ง / จอเล็ก ----------
+    readme_txt = (pk / "อ่านก่อน.txt").read_text(encoding="utf-8")
+    check("อ่านก่อน.txt บรรทัดแรกบอก 'ต้องแตก zip ก่อน และใช้คอมพิวเตอร์' และหน้าเว็บมีข้อความเดียวกัน",
+          readme_txt.splitlines()[0].find("ต้องแตก zip ก่อน") >= 0 and "คอมพิวเตอร์" in readme_txt.splitlines()[0] and "ต้องแตก zip ก่อน" in html_txt, readme_txt.splitlines()[0][:60])
+    check("หน้าเว็บ: placeholder ความเห็นไม่ใช้ตัวอย่างชี้นำ 'เข่าเลยปลายเท้าแต่ยังโอเค'", "เข่าเลยปลายเท้า" not in html_txt)
+    if EDGE.is_file():
+        probe2 = pk / "probe2.html"
+        probe2.write_text(html_txt + """<script>
+window.alert = function(){}; let __b = null; URL.createObjectURL = function(b){ __b = b; return "blob:x"; };
+setTimeout(function(){
+  const m = {};
+  let big = 0; DATA.players.forEach(function(p, i){ if (p.reps.length > DATA.players[big].reps.length) big = i; });
+  document.querySelectorAll(".tabs button")[big].click();
+  m.fullbtn = !!document.getElementById("fullbtn");
+  const pn = document.querySelectorAll("#pn input");
+  pn[0].value = "7"; pn[0].dispatchEvent(new Event("input"));
+  pn[1].value = "0:42 ทำจริงแต่ไม่อยู่ในรายการ"; pn[1].dispatchEvent(new Event("input"));
+  document.getElementById("fullbtn").click();
+  m.full_seg_null = (typeof seg !== "undefined") && seg === null;
+  m.vwrap_h = document.getElementById("vwrap").offsetHeight; m.hdr_h = document.querySelector("header").offsetHeight; m.inner_h = window.innerHeight; m.inner_w = window.innerWidth;
+  const v = document.getElementById("vid"); v.src = "videos/ไม่มีไฟล์นี้.mp4";
+  setTimeout(function(){
+    m.verr_display = getComputedStyle(document.getElementById("verr")).display;
+    m.verr_text = document.getElementById("verr").textContent;
+    m.hdr_pos = getComputedStyle(document.querySelector("header")).position;
+    m.vwrap_top = document.getElementById("vwrap").style.top;
+    m.vwrap_pos = getComputedStyle(document.getElementById("vwrap")).position;
+    document.getElementById("save").click();
+    const fr = new FileReader(); fr.onload = function(){ m.saved = JSON.parse(fr.result);
+      const pre = document.createElement("pre"); pre.id = "metrics"; pre.textContent = JSON.stringify(m); document.body.appendChild(pre); };
+    fr.readAsText(__b);
+  }, 800);
+}, 300);</script>""", encoding="utf-8")
+
+        def edge_metrics(extra):
+            pr_ = subprocess.run([str(EDGE), "--headless", "--disable-gpu", "--virtual-time-budget=9000", "--dump-dom"] + extra + [probe2.as_uri()],
+                                 capture_output=True, text=True, encoding="utf-8", timeout=120)
+            mm_ = re.search(r'<pre id="metrics">(.*?)</pre>', pr_.stdout, re.S)
+            return json.loads(htmlmod_unescape(mm_.group(1))) if mm_ else {}
+        M1 = edge_metrics([])
+        check("Edge: มีปุ่ม 'ดูวิดีโอเต็มของผู้เล่นนี้' (กดแล้วเล่นทั้งไฟล์ ไม่จำกัดช่วง) และช่องจำนวนครั้ง/ครั้งนอกรายการ",
+              M1.get("fullbtn") and M1.get("full_seg_null") is not False, M1)
+        sv_ = M1.get("saved") or {}
+        pnn = sv_.get("player_notes") or []
+        check("Edge: จำนวนครั้ง + ครั้งนอกรายการที่กรอก ถูกบันทึกใน trainer_answers.json (player_notes) ครบทุกผู้เล่น",
+              len(pnn) == len(data["players"]) and any(x.get("total_reps") == 7 and "0:42" in x.get("missing_note", "") for x in pnn), pnn)
+        check("Edge: วิดีโอเปิดไม่ได้ → กล่องแดงใหญ่ 'เปิดวิดีโอไม่ได้: คลิกขวาที่ zip > แตกไฟล์ทั้งหมด แล้วเปิดใหม่ (ใช้คอมพิวเตอร์)'",
+              M1.get("verr_display") == "block" and "เปิดวิดีโอไม่ได้" in M1.get("verr_text", "") and "แตกไฟล์ทั้งหมด" in M1.get("verr_text", ""), (M1.get("verr_display"), M1.get("verr_text")))
+        M2 = edge_metrics(["--window-size=390,844"])
+        if M2.get("inner_w", 999) <= 700:
+            used = (M2["vwrap_h"] + (M2["hdr_h"] if M2["hdr_pos"] == "sticky" else 0)) / M2["inner_h"]
+            check("Edge จอมือถือ 390x844: ส่วนที่ติดค้างบนจอ (header+วิดีโอ) ไม่เกิน 50% ของความสูงจอ (เดิม ~75%) และ header ไม่ sticky",
+                  used <= 0.5 and M2["hdr_pos"] != "sticky", (M2["hdr_pos"], M2["vwrap_h"], M2["hdr_h"], M2["inner_h"], round(used, 2)))
+        else:
+            print(f"[SKIP] Edge headless ไม่รับ --window-size (inner_w={M2.get('inner_w')}) ข้ามตรวจจอมือถือ")
 
     # ---------- 6) ไม่แตะ clips\ ของผู้ใช้ ----------
     check("ไม่ลบ/แก้ clips\\ ของผู้ใช้ (รายการไฟล์ + md5 index.json เท่าเดิม)", clips_snapshot() == clips_before and md5_of(HERE / "clips" / "index.json") == idx_md5)
