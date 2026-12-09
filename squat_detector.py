@@ -38,7 +38,7 @@ MODEL_PATH = Path(__file__).with_name("pose_landmarker_lite.task")
 CAM_WIDTH, CAM_HEIGHT, CAM_FPS = 1280, 720, 30   # ความละเอียดกล้อง (ลดได้ถ้าเครื่องช้า)
 PREP_S = 3.0                 # เวลาให้เข้าท่าเตรียมก่อนเริ่ม Calibrate
 LOST_RESUME_S = 0.35         # เห็นตัวครบต่อเนื่องกี่วินาทีถึงเล่นต่อหลัง LOST
-QUIT_WAIT_GAME_S = 2.0       # ตอนปิดโปรแกรมที่เกมคุมอยู่ (--cmd-port): รอคลิปที่ค้างไม่เกินเท่านี้ (Unity ฆ่าโปรเซสหลังปิดกล้อง ~3 วิ, ปิดแอป 1.5 วิ) ค่าตั้งต้น
+QUIT_WAIT_GAME_S = 0.8       # ตอนปิดโปรแกรมที่เกมคุมอยู่ (--cmd-port): รอคลิปที่ค้างไม่เกินเท่านี้ (Unity ฆ่าโปรเซสหลังปิดกล้อง ~3 วิ, ปิดแอป 1.5 วิ) ค่าตั้งต้น
 TURN_END_S = 8.0             # แสดง Coach card กี่วินาทีก่อนเริ่มเทิร์นใหม่อัตโนมัติ (ค่าตั้งต้นของ --turn-end-s; 0 = รอเกมสั่ง)
 WINDOW = "Form Quest"
 REJECT_TH = {   # ข้อความบอกผู้เล่นเมื่อรอบไม่ถูกนับ (event rep_rejected)
@@ -792,7 +792,7 @@ def build_parser():
                     help="หมุนภาพจากกล้องตามเข็มนาฬิกา (กล้องตั้งแนวนอนแล้วคนดูนอน → ใช้ 90 หรือ 270) มีผลกับทั้งการตรวจ หน้าต่าง และคลิป")
     ap.add_argument("--quit-wait-s", type=float, default=None,
                     help="ตอนปิดโปรแกรม รอคลิปที่ค้างไม่เกินกี่วินาทีแล้วยกเลิก (ส่ง clip_ready failed + ฆ่า ffmpeg + ลบ .part) "
-                         "ค่าเริ่มต้น: มี --cmd-port (เกมคุมอยู่) = 2 วิ เพราะ Unity ฆ่าโปรเซสหลังปิดกล้อง ~3 วิ; ไม่มี = รอจนครบ")
+                         "ค่าเริ่มต้น: มี --cmd-port (เกมคุมอยู่) = 0.8 วิ (รวมเวลาปิดคลิปแล้ว <= ~1.2 วิ) เพราะ Unity ฆ่าโปรเซสหลังปิดกล้อง ~3 วิ; ไม่มี = รอจนครบ")
     ap.add_argument("--cmd-port", type=int, default=0,
                     help="พอร์ต UDP รับคำสั่งจากเกม (start/pause/resume/next_turn/recalibrate/quit) 0 = ปิด")
     ap.add_argument("--no-turns", action="store_true",
@@ -937,7 +937,7 @@ def main(argv=None, source=None):
         if app.recorder:
             qw = getattr(args, "quit_wait_s", None)
             if qw is None:
-                qw = QUIT_WAIT_GAME_S if cmd_sock is not None else None    # เกมคุมอยู่ (มี --cmd-port): Unity ฆ่าเราหลังปิดกล้อง ~3 วิ → รอสั้น; รันเองกับคลิป: รอให้ครบ
+                qw = QUIT_WAIT_GAME_S if (cmd_sock is not None or args.cmd_port) else None    # เกมคุมอยู่ (มี --cmd-port): Unity ฆ่าเราหลังปิดกล้อง ~3 วิ → รอสั้น; รันเองกับคลิป: รอให้ครบ
             if qw is None:
                 if not app.recorder.wait(min(600.0, 30.0 * max(1, app.recorder.pending()))):   # รอคลิปที่ค้างให้ครบ แต่ไม่ค้างเกิน 10 นาที
                     app.recorder.abandon()             # เกินเวลา: คลิปที่เหลือส่ง clip_ready status=failed แทนเงียบ

@@ -32,6 +32,7 @@ CLIP_PAD_S = 0.7         # เผื่อก่อน/หลังช่วง�
 CLIP_MIN_S = 2.0         # คลิปสั้นสุด
 CLIP_MAX_REAL_S = 4.0    # (ทางเก่า: เรียก plan_window โดยไม่ส่ง rep_span) ช่วงจริงสูงสุดต่อคลิป — ทางปกติของเกมตัดทั้งรอบ ดู CLIP_MAX_OUT_S
 CLIP_REP_PAD_S = 0.6     # คลิปทั้งรอบ: เผื่อก่อนเริ่มย่อ (ให้เห็นท่ายืนก่อนลง) (ค่าตั้งต้น)
+SHUTDOWN_JOIN_S = 0.3     # หลังยกเลิก/ฆ่า ffmpeg รอเธรดตัดคลิปปิดงานไม่เกินเท่านี้ (เวลาปิดรวม = quit_wait + ค่านี้ ต้องน้อยกว่า WaitForExit 1.5 วิของ Unity)
 CLIP_TAIL_S = 0.4        # คลิปทั้งรอบ: เผื่อหลังยืนสุด
 CLIP_MAX_OUT_S = 15.0    # ความยาวไฟล์คลิปสูงสุด (วินาทีของวิดีโอ): เกินแล้วเร่งช่วงปกติ/ลดสโลว์/ลดเวลาหยุดภาพตามลำดับ
 NORMAL_SPEED = 1.0       # ช่วงที่ไม่ผิดเล่นความเร็วจริง (สโลว์/หยุดภาพเฉพาะช่วงผิด)
@@ -502,7 +503,7 @@ def strip_height(annotations, w, burn_text=True):
     return _strip_layout(annotations, w, burn_text)[0]
 
 
-_ACTIVE: dict = {"proc": None}                          # ffmpeg ที่กำลังเขียนคลิปอยู่ (มีทีละตัว: เธรดตัดคลิปมีเธรดเดียว)
+_ACTIVE: dict = {"proc": None, "stop": False}                          # ffmpeg ที่กำลังเขียนคลิปอยู่ (มีทีละตัว: เธรดตัดคลิปมีเธรดเดียว)
 
 
 def write_mp4(path: str, frames, fps: float, size) -> int:
@@ -519,9 +520,14 @@ def write_mp4(path: str, frames, fps: float, size) -> int:
                "-pix_fmt", "bgr24", "-s", f"{w}x{h}", "-r", f"{fps:.3f}", "-i", "-", "-an",
                "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
                "-movflags", "+faststart", "-f", "mp4", part]
+        if _ACTIVE.get("stop"):                          # กำลังปิดโปรแกรม (shutdown) — ห้ามเริ่ม ffmpeg ตัวใหม่ (กันค้างหลังถูกฆ่า)
+            return 0
         p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         _ACTIVE["proc"] = p                              # ให้ ClipRecorder.shutdown() ฆ่าได้ตอนปิดโปรแกรม (Unity ฆ่าเราหลัง 3 วิ)
         for f in frames:
+            if _ACTIVE.get("stop"):                      # shutdown สั่งหยุดระหว่างเขียน: ฆ่า ffmpeg ทิ้ง (ห้ามสลับ .part เป็นคลิปที่ขาดครึ่ง)
+                p.kill()
+                return 0
             p.stdin.write(f.tobytes())
             n += 1
         p.stdin.close()
@@ -551,6 +557,7 @@ class ClipRecorder:
     """ตัดคลิปในเธรดแยก ไม่ให้ลูปกล้อง/เกมสะดุด"""
 
     def __init__(self, ring: FrameRing, out_dir: str = "clips", burn_text: bool = True):
+        _ACTIVE["stop"] = False                          # recorder ใหม่ = เริ่มรอบใหม่ (shutdown ครั้งก่อนตั้งธงหยุดไว้)
         self.ring = ring
         self.burn_text = burn_text                      # False = ไม่ฝังข้อความในวิดีโอ (ให้ Unity วาดเองจากไฟล์ .captions.json)
         # พาธเต็ม: เกมอาจเปิด Python จากโฟลเดอร์อื่น พาธแบบ relative ("clips\rep001.mp4") จะหาไฟล์ไม่เจอ
@@ -657,17 +664,18 @@ class ClipRecorder:
         import time
         if self.wait(wait_s):
             return {"finished": True, "abandoned": 0, "killed": False}
+        self.shutting_down = reason                     # ตั้งก่อน abandon/kill: _run/write_mp4 เห็นแล้วไม่เริ่มงานใหม่ (กัน race)
+        _ACTIVE["stop"] = True
         n = self.abandon(reason)
         proc = _ACTIVE.get("proc")
         killed = False
         if proc is not None and proc.poll() is None:
-            self.shutting_down = reason                 # ให้ _run ใช้เป็น error ของคลิปที่ถูกฆ่า
             try:
                 proc.kill()
                 killed = True
             except OSError:
                 pass
-        end = time.monotonic() + 1.0
+        end = time.monotonic() + SHUTDOWN_JOIN_S
         while self._q.unfinished_tasks and time.monotonic() < end:   # ให้เธรดตัดคลิปเรียก on_done ของอันที่ถูกฆ่าให้เสร็จ
             time.sleep(0.02)
         return {"finished": not self._q.unfinished_tasks, "abandoned": n, "killed": killed}

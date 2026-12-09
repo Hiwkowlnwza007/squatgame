@@ -20,6 +20,7 @@ import numpy as np               # noqa: E402
 
 import clip_recorder as cr       # noqa: E402
 import squat_criteria as sc      # noqa: E402
+import squat_detector as sd_mod   # noqa: E402
 
 for _s in (sys.stdout, sys.stderr):
     _s.reconfigure(encoding="utf-8", errors="replace")
@@ -118,12 +119,22 @@ with tempfile.TemporaryDirectory() as d:
             rec.save_async(rid, [ann(9, 5.0, 6.0)], 30.0, on_done=lambda p, du, r=rid: done.setdefault(r, (p, du, time.time())), rep_span=(3.0, 8.0))
         time.sleep(1.0)                           # คลิป 1 กำลังเขียน ffmpeg อยู่
         t0 = time.time()
-        res = rec.shutdown(2.0)
+        res = rec.shutdown(sd_mod.QUIT_WAIT_GAME_S)
         took = time.time() - t0
     finally:
         cr.iter_clip_frames = real_iter
     time.sleep(0.3)
-    check("ปิดโปรแกรมระหว่างสร้างคลิป: จบภายใน 2.5 วิ", took <= 2.5, f"{took:.2f}")
+    check(f"ปิดโปรแกรมระหว่างสร้างคลิป: เวลาปิดจริง <= 1.5 วิ (Unity WaitForExit 1.5 วิแล้ว Kill; วัดได้ {took:.2f} วิ)", took <= 1.5, f"{took:.2f}")
+    check("QUIT_WAIT_GAME_S + SHUTDOWN_JOIN_S <= 1.2 (เวลาปิดรวมตามออกแบบ)", sd_mod.QUIT_WAIT_GAME_S + cr.SHUTDOWN_JOIN_S <= 1.2 + 1e-9)
+    check("shutdown ตั้งธงหยุดก่อน kill (shutting_down + _ACTIVE.stop)", bool(rec.shutting_down) and cr._ACTIVE["stop"])
+    t_nf = time.time()
+    n_after = cr.write_mp4(os.path.join(d, "after_stop.mp4"), iter([np.zeros((64, 64, 3), np.uint8)] * 50), 30.0, (64, 64))
+    check("หลัง shutdown: write_mp4 ไม่เริ่ม ffmpeg ใหม่ (คืน 0 ทันที ไม่มีไฟล์/.part)",
+          n_after == 0 and time.time() - t_nf < 0.3 and not os.path.exists(os.path.join(d, "after_stop.mp4"))
+          and not os.path.exists(os.path.join(d, "after_stop.mp4.part")))
+    cr.ClipRecorder(mk_ring(2), d)                  # recorder ใหม่ล้างธงหยุด
+    n_ok = cr.write_mp4(os.path.join(d, "ok_after.mp4"), iter([np.zeros((64, 64, 3), np.uint8)] * 5), 30.0, (64, 64))
+    check("recorder ใหม่หลัง shutdown เขียนคลิปได้ปกติ", n_ok == 5 and os.path.exists(os.path.join(d, "ok_after.mp4")))
     check("คลิปที่ค้างทุกอันได้ on_done(None, None) (-> clip_ready failed)",
           set(done) == {1, 2, 3} and all(v[0] is None and v[1] is None for v in done.values()), str(done))
     check("ทุก rep ที่ล้มเหลวมีเหตุผลใน errors", all(rec.errors.get(r) for r in (1, 2, 3)), str(rec.errors))
