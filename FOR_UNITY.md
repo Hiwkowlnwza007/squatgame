@@ -77,7 +77,24 @@ py -3.12 -m venv .venv
 **ทางเลือก (ไม่ใช้ก็เล่นได้)**
 - `calibrated.rotate` / `calibrated.flip_source` (ไว้เช็คว่าตั้งตรงกัน), `--flip-source`
 - `position_hint` (`code`, `message`) โชว์คำเตือนตำแหน่งยืนที่ขอบจอ — ไม่หยุดเกม
-- `captions_path` / `text_burned_in` (`--clip-text none` ถ้าจะวาดข้อความเอง)
+- `captions_path` / `text_burned_in` — **ข้อความในคลิปส่งเป็น "ข้อมูล" ให้ Unity วาดเองได้ (ดูหัวข้อด้านล่าง)**
+
+## อยากวาดข้อความเอง/ทำให้สวย (ไม่ใช้ข้อความที่ฝังในวิดีโอ)
+ตอนนี้ค่าเริ่มต้นคือ **ฝังข้อความในไฟล์ MP4** (แถบแยกใต้/ข้างภาพ ไม่ทับตัวคน) เพราะ Unity ยังไม่ได้ส่ง `--clip-text none` ถ้าอยากวาดเอง:
+1. เปิด Python ด้วย `--clip-text none` (หรือก่อนเปิดตั้งตัวแปรสภาพแวดล้อม `FORMQUEST_CLIP_TEXT=none`) → วิดีโอได้เฉพาะภาพ+โครงกระดูก ไม่มีแถบข้อความ
+2. ข้อความอยู่ **2 ที่ (ข้อมูลเดียวกัน)**:
+   - event `rep` → `annotations[]` = `{check_id, name, what_wrong, how_to_fix, detail, span_s/start_s/end_s ...}` (มีทันทีที่จบครั้ง ก่อนคลิปเสร็จ)
+   - ไฟล์ `<ชื่อคลิป>.captions.json` (พาธอยู่ใน `clip_ready.captions_path` และใน `clips/index.json`) — **เวลาเป็นวินาทีของไฟล์วิดีโอ** (หลังสโลว์/หยุดภาพแล้ว) ใช้วาดข้อความให้ตรงช่วงที่ผิดได้เลย
+3. รูปแบบ `captions.json` (ถูกเขียนทุกคลิป ทั้งโหมดฝังและไม่ฝัง; `text_burned_in` บอกว่าฝังหรือไม่):
+```json
+{"rep_id":3,"width":480,"height":868,"image_height":640,"strip_height":228,"orientation":"portrait",
+ "fps":30,"duration_s":3.4,"slow_factor":0.4,"normal_speed":1.0,"hold_s":0.6,"text_burned_in":false,
+ "captions":[{"check_id":9,"name":"ความลึก","label":"สะโพก","what_wrong":"ย่อไม่ลึกพอ สะโพกยังสูงกว่าเข่า",
+   "detail":"สะโพกสูงกว่าเข่า 6.2 ซม.","how_to_fix":"ย่อให้ลึกขึ้นอีกนิด ให้ต้นขาใกล้ขนานพื้น",
+   "joint_ids":[23,24,25,26],"start_s":1.1,"end_s":2.4,"freeze_start_s":1.8,"freeze_end_s":2.4}]}
+```
+   (ตัวอย่างย่อให้อ่านง่าย — ชื่อฟิลด์ตรงกับโค้ด `clip_recorder.build_captions`; `freeze_*` มีเมื่อคลิปหยุดภาพช่วงนั้น)
+4. `captions_path` เป็น `null` ได้ (เขียนไม่สำเร็จ) → ให้ถอยไปใช้ `annotations` จาก event `rep`
 
 ## เกณฑ์ที่นับโทษตอนนี้ (เทรนเนอร์ 2026-12-08)
 นับโทษเฉพาะข้อ 5 (เข่า), 9 (ความลึก) และ 11 (ระยะเท้า) ข้ออื่นอยู่ใน `checks` เป็นข้อมูลประกอบ ไม่หักดาเมจ

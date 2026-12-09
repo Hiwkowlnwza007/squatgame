@@ -785,7 +785,7 @@ def build_parser():
     ap.add_argument("--no-clips", action="store_true")
     ap.add_argument("--clip-style", default="video", choices=["video", "skeleton"],
                     help="video = ภาพจริง+โครงกระดูก (เห็นหน้าผู้เล่น) / skeleton = โครงกระดูกบนพื้นเรียบ ไม่เก็บภาพกล้องเลย")
-    ap.add_argument("--clip-text", default="burn", choices=["burn", "none"],
+    ap.add_argument("--clip-text", default=os.environ.get("FORMQUEST_CLIP_TEXT", "burn") if os.environ.get("FORMQUEST_CLIP_TEXT") in ("burn", "none") else "burn", choices=["burn", "none"],
                     help="burn = ฝังข้อความในวิดีโอรีเพลย์ (ค่าเดิม) / none = ไม่ฝัง ให้ Unity วาดเองจากไฟล์ <คลิป>.captions.json")
     ap.add_argument("--external-menu", action="store_true",
                     help="เมนูอยู่ที่เกม (Unity): ไม่ทำตามปุ่ม Resume/Quit/Start และท่ามือ (pause/start) ของเมนูในตัว; ส่ง pointer ทุกสถานะ (พร้อม reason เมื่อไม่มีเคอร์เซอร์) และ gesture ให้เกมตัดสินเอง")
