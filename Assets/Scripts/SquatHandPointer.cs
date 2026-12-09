@@ -7,8 +7,8 @@ using UnityEngine.UI;
 public sealed class SquatHandPointer : MonoBehaviour
 {
     private const float HoldSeconds = 0.85f;
-    private const float PacketTimeout = 0.25f;
-    private const float CursorGrace = 0.55f;
+    private const float PacketTimeout = 0.5f;
+    private const float CursorGrace = 0.65f;
     private const float ReleaseSeconds = 0.22f;
     // Keep Unity's dwell area above the original detector's Quit button.
     private const float Top = 0.07f;
@@ -36,6 +36,7 @@ public sealed class SquatHandPointer : MonoBehaviour
     private bool menuOpen;
     private bool trackingActive;
     private bool hasThaiFont;
+    private string detectorState;
 
     public bool HasRecentPackets => Time.unscaledTime - lastPacket <= PacketTimeout;
     public bool IsSuspended => pointerSuspended;
@@ -68,6 +69,9 @@ public sealed class SquatHandPointer : MonoBehaviour
         pointer.hint.font = font;
         pointer.hasThaiFont = font.name.Contains("K2D");
         pointer.hint.fontSize = 22;
+        pointer.hint.enableAutoSizing = true;
+        pointer.hint.fontSizeMin = 15;
+        pointer.hint.fontSizeMax = 22;
         pointer.hint.alignment = TextAlignmentOptions.Center;
         pointer.hint.raycastTarget = false;
         RectTransform labelRect = pointer.hint.rectTransform;
@@ -99,7 +103,8 @@ public sealed class SquatHandPointer : MonoBehaviour
 
     public void PauseForMenu()
     {
-        if (!menuOpen || pointerSuspended || Time.unscaledTime - lastPause < 0.75f)
+        if (SquatCameraControl.ExternalMenuActive || detectorState == "PREP" || detectorState == "CALIBRATE" ||
+            !menuOpen || pointerSuspended || Time.unscaledTime - lastPause < 0.75f)
             return;
 
         lastPause = Time.unscaledTime;
@@ -108,11 +113,25 @@ public sealed class SquatHandPointer : MonoBehaviour
 
     public void SetHint(string message)
     {
-        hint.text = message;
+        hint.text = message ?? PointHint;
     }
 
     public void ReceiveDetectorSignal(string type, string state, string gesture)
     {
+        if (!string.IsNullOrEmpty(state))
+            detectorState = state;
+
+        if (SquatCameraControl.ExternalMenuActive)
+        {
+            if (type == "gesture" && gesture == "start" && detectorState == "PAUSED")
+                SquatPracticeReceiver.SendCommand("{\"cmd\":\"resume\"}");
+            else if (type == "gesture" && gesture == "pause" &&
+                (detectorState == "PLAY" || detectorState == "LOST" ||
+                    detectorState == "PREP" || detectorState == "CALIBRATE"))
+                SquatPracticeReceiver.SendCommand("{\"cmd\":\"pause\"}");
+            return;
+        }
+
         if (!menuOpen)
             return;
 
@@ -149,7 +168,8 @@ public sealed class SquatHandPointer : MonoBehaviour
             pointerSuspended = false;
             quitZoneEntered = float.PositiveInfinity;
             trackingActive = false;
-            hint.text = PointHint;
+            if (!SquatCameraControl.ExternalMenuActive)
+                hint.text = PointHint;
             hovered = null;
             return;
         }
@@ -159,6 +179,15 @@ public sealed class SquatHandPointer : MonoBehaviour
 
         handLoweredAt = float.PositiveInfinity;
         trackingActive = true;
+        if (SquatCameraControl.ExternalMenuActive)
+        {
+            pointerSuspended = false;
+            quitZoneEntered = float.PositiveInfinity;
+            position = new Vector2(x, 1f - y);
+            latestActive = Time.unscaledTime;
+            return;
+        }
+
         if (Time.unscaledTime - latestActive > PacketTimeout)
             quitZoneEntered = float.PositiveInfinity;
 

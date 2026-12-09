@@ -29,6 +29,7 @@ public sealed class SquatClipReview : MonoBehaviour
         public int repId;
         public string path;
         public bool finished;
+        public bool failed;
     }
 
     private readonly List<ReviewClip> clips = new List<ReviewClip>();
@@ -49,11 +50,14 @@ public sealed class SquatClipReview : MonoBehaviour
     private float prepareUntil;
     private int currentClip;
 
-    public void Initialize(Transform resultPanel, TMP_Text title)
+    public void Initialize(Transform resultPanel, TMP_FontAsset menuFont, TMP_FontAsset statusFont)
     {
-        summary = CreateText(resultPanel, title.font, 26);
-        Place(summary.rectTransform, new Vector2(0, -144), new Vector2(420, 36));
-        reviewButton = CreateButton(resultPanel, title.font, "Review squats",
+        summary = CreateText(resultPanel, statusFont, 24);
+        summary.enableAutoSizing = true;
+        summary.fontSizeMin = 16;
+        summary.fontSizeMax = 24;
+        Place(summary.rectTransform, new Vector2(0, -144), new Vector2(560, 40));
+        reviewButton = CreateButton(resultPanel, menuFont, "Review squats",
             new Vector2(0, -187), OpenReview);
 
         RectTransform overlay = CreateRect(resultPanel, "Squat review");
@@ -63,7 +67,7 @@ public sealed class SquatClipReview : MonoBehaviour
         overlay.gameObject.AddComponent<Image>().color = new Color(0.04f, 0.06f, 0.09f);
         page = overlay.gameObject;
 
-        caption = CreateText(overlay, title.font, 28);
+        caption = CreateText(overlay, menuFont, 28);
         caption.rectTransform.anchorMin = caption.rectTransform.anchorMax = new Vector2(0.5f, 1);
         Place(caption.rectTransform, new Vector2(0, -28), new Vector2(660, 48));
 
@@ -79,9 +83,9 @@ public sealed class SquatClipReview : MonoBehaviour
         aspectRatio = image.gameObject.AddComponent<AspectRatioFitter>();
         aspectRatio.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
 
-        Button back = CreateButton(overlay, title.font, "Back to results",
+        Button back = CreateButton(overlay, menuFont, "Back to results",
             new Vector2(-104, 30), CloseReview);
-        nextButton = CreateButton(overlay, title.font, "Next clip",
+        nextButton = CreateButton(overlay, menuFont, "Next clip",
             new Vector2(104, 30), NextClip);
         foreach (Button button in new[] { back, nextButton })
         {
@@ -107,7 +111,7 @@ public sealed class SquatClipReview : MonoBehaviour
         clips.Add(new ReviewClip { repId = repId, path = path });
     }
 
-    public void MarkReady(int repId, string path)
+    public void MarkReady(int repId, string path, bool failed)
     {
         foreach (ReviewClip clip in clips)
         {
@@ -116,11 +120,19 @@ public sealed class SquatClipReview : MonoBehaviour
                     !string.Equals(path, clip.path, StringComparison.OrdinalIgnoreCase)))
                 continue;
 
-            clip.finished = true;
-            if (File.Exists(path))
+            if (failed)
+            {
+                clip.failed = true;
+                clip.finished = true;
+            }
+            else if (File.Exists(path))
+            {
+                clip.finished = true;
                 playlist.Add(clip);
+            }
 
-            pollAt = 0f;
+            if (reviewingSet)
+                RefreshSummary();
             break;
         }
     }
@@ -161,8 +173,11 @@ public sealed class SquatClipReview : MonoBehaviour
     {
         pollAt = Time.unscaledTime + 1f;
         int pending = 0;
+        int failed = 0;
         foreach (ReviewClip clip in clips)
         {
+            if (clip.failed)
+                failed++;
             if (clip.finished)
                 continue;
 
@@ -186,14 +201,17 @@ public sealed class SquatClipReview : MonoBehaviour
         if (reviewingSet)
         {
             summary.text = playlist.Count == 0
-                ? $"Preparing review clips ({pending})…"
-                : $"{playlist.Count} ready · {pending} preparing";
+                ? $"กำลังเตรียมคลิป {pending} รายการ"
+                : $"คลิปพร้อม {playlist.Count} · กำลังเตรียม {pending}";
         }
         else
         {
-            summary.text = playlist.Count == 0 ? "Review clips unavailable"
-                : $"Review clips ready ({playlist.Count}/{clips.Count})";
+            summary.text = playlist.Count == 0 ? "" : $"คลิปพร้อม {playlist.Count}/{clips.Count}";
+            if (failed == 0 && playlist.Count == 0)
+                summary.text = "ยังเปิดคลิปย้อนหลังไม่ได้";
         }
+        if (failed > 0)
+            summary.text += (summary.text.Length == 0 ? "" : " · ") + $"สร้างคลิปไม่สำเร็จ {failed} รายการ";
 
         if (waitingForNextClip && (currentClip < playlist.Count || !reviewingSet))
             ShowCurrentClip();
@@ -222,7 +240,7 @@ public sealed class SquatClipReview : MonoBehaviour
 
     private static bool IsLocalMp4(string path)
     {
-        return path.Length > 3 && char.IsLetter(path[0]) && path[1] == ':' &&
+        return !string.IsNullOrEmpty(path) && path.Length > 3 && char.IsLetter(path[0]) && path[1] == ':' &&
             (path[2] == '\\' || path[2] == '/') &&
             path.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase);
     }

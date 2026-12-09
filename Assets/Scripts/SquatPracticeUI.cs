@@ -30,9 +30,18 @@ public class SquatPracticeUI : MonoBehaviour
     private void Start()
     {
         tryButtonText = beginPracticeButton.GetComponentInChildren<TMP_Text>();
+        statusText.enableAutoSizing = true;
+        statusText.fontSizeMin = 17;
         statusText.fontSizeMax = 38;
+        statusText.overflowMode = TextOverflowModes.Overflow;
         statusText.rectTransform.anchoredPosition = new Vector2(0, -119);
         statusText.rectTransform.sizeDelta = new Vector2(870, 112);
+        if (SquatCoachVisual.AddPortrait(statusText.rectTransform))
+        {
+            Vector4 margin = statusText.margin;
+            margin.x += 82;
+            statusText.margin = margin;
+        }
         SquatCameraPreview.Create(statusText.transform.parent, statusText.font,
             new Vector2(0.5f, 0.5f), new Vector2(218, 241), new Vector2(394, 302))
             .gameObject.SetActive(true);
@@ -43,7 +52,9 @@ public class SquatPracticeUI : MonoBehaviour
         startGameButton.onClick.AddListener(StartBattle);
         startGameButton.GetComponentInChildren<TMP_Text>().text = "Start Game";
         ((RectTransform)startGameButton.transform).anchoredPosition = new Vector2(0, -194);
-        handPointer = SquatHandPointer.Create(statusText.GetComponentInParent<Canvas>(), statusText.font);
+        Canvas canvas = statusText.GetComponentInParent<Canvas>();
+        SquatCameraControl.AddTo(canvas.transform, statusText.font, left: true);
+        handPointer = SquatHandPointer.Create(canvas, statusText.font);
 
         DetectorChanged();
         RequestCalibration();
@@ -68,7 +79,7 @@ public class SquatPracticeUI : MonoBehaviour
     public void DetectorChanged()
     {
         detectorState = null;
-        guidance = "เปิด Start-LiveCamera เพื่อเริ่มคาลิเบรต";
+        guidance = "กดเปิดกล้องเพื่อเริ่มคาลิเบรต";
         ready = calibrated = calibrationStarted = false;
         waitingForCalibration = true;
         CancelAttempt();
@@ -102,7 +113,9 @@ public class SquatPracticeUI : MonoBehaviour
         CancelAttempt();
         completedAttempt = true;
         guidance = null;
-        feedback = correct ? "ทำได้ดี ครั้งนี้ระบบไม่พบจุดที่ต้องแก้" : GetCorrection(annotations);
+        feedback = correct ? "ทำได้ดี ครั้งนี้ระบบไม่พบจุดที่ต้องแก้" :
+            SquatPracticeReceiver.Annotation.GetCorrection(annotations,
+                "ลองดูคลิปอีกครั้ง แล้วค่อย ๆ ปรับท่าตามตัวอย่าง");
         Refresh();
     }
 
@@ -117,38 +130,13 @@ public class SquatPracticeUI : MonoBehaviour
         Refresh();
     }
 
-    private static string GetCorrection(SquatPracticeReceiver.Annotation[] annotations)
-    {
-        if (annotations != null)
-        {
-            foreach (SquatPracticeReceiver.Annotation correction in annotations)
-            {
-                if (correction == null)
-                    continue;
-
-                if (!string.IsNullOrWhiteSpace(correction.detail))
-                    return correction.detail;
-
-                if (!string.IsNullOrWhiteSpace(correction.what_wrong))
-                    return string.IsNullOrWhiteSpace(correction.how_to_fix)
-                        ? correction.what_wrong
-                        : $"{correction.what_wrong}\n{correction.how_to_fix}";
-
-                if (!string.IsNullOrWhiteSpace(correction.how_to_fix))
-                    return correction.how_to_fix;
-            }
-        }
-
-        return "ลองดูคลิปอีกครั้ง แล้วค่อย ๆ ปรับท่าตามตัวอย่าง";
-    }
-
     public void ShowCalibration(float progress, string message)
     {
         calibrated = false;
         calibrationStarted = true;
         waitingForCalibration = false;
         int percent = Mathf.RoundToInt(Mathf.Clamp01(progress) * 100);
-        ShowTrackingUnavailable($"คาลิเบรต {percent}% · {message}");
+        ShowTrackingUnavailable($"คาลิเบรต {percent}%\n{message}");
     }
 
     public void CalibrationComplete()
@@ -171,14 +159,14 @@ public class SquatPracticeUI : MonoBehaviour
                 ShowTrackingUnavailable("ยืนให้กล้องเห็นทั้งตัวและหันเฉียง 30–45°");
                 break;
             case "CALIBRATE":
-                ShowCalibration(0f, "ยืนตรงและอยู่นิ่ง ๆ");
+                ShowCalibration(0f, "ยืนตรง กางเท้าประมาณสะโพก แล้วอยู่นิ่ง ๆ");
                 break;
             case "PAUSED":
                 if (awaitingResult)
                 {
                     CancelAttempt();
-                    guidance = "กดปุ่มลองสควอทเพื่อฝึกต่อ";
                 }
+                guidance = "กางแขนเป็นตัว T เพื่อเล่นต่อ";
                 ready = calibrated;
                 Refresh();
                 break;

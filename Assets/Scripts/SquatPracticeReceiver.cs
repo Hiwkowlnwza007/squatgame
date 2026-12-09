@@ -12,6 +12,31 @@ public sealed class SquatPracticeReceiver : MonoBehaviour
         public string detail;
         public string what_wrong;
         public string how_to_fix;
+
+        internal static string GetCorrection(Annotation[] annotations, string fallback)
+        {
+            if (annotations == null)
+                return fallback;
+
+            foreach (Annotation correction in annotations)
+            {
+                if (correction == null)
+                    continue;
+
+                if (!string.IsNullOrWhiteSpace(correction.detail))
+                    return correction.detail;
+
+                if (!string.IsNullOrWhiteSpace(correction.what_wrong))
+                    return string.IsNullOrWhiteSpace(correction.how_to_fix)
+                        ? correction.what_wrong
+                        : $"{correction.what_wrong}\n{correction.how_to_fix}";
+
+                if (!string.IsNullOrWhiteSpace(correction.how_to_fix))
+                    return correction.how_to_fix;
+            }
+
+            return fallback;
+        }
     }
 
     [Serializable]

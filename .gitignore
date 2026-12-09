@@ -33,3 +33,5 @@ try_clip/
 /Assets/Videos/3710177973-preview.mp4
 /Assets/Videos/3710177973-preview.mp4.meta
 trainer_study/
+/Tools/MediaPipeCurrent/
+/.venv/

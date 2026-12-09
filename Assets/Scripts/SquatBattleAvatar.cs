@@ -234,7 +234,7 @@ public sealed class SquatBattleAvatar : MonoBehaviour
         placeholder.enabled = true;
         if (actorLabel != null)
         {
-            actorLabel.text = "Robot";
+            actorLabel.text = "Player";
             actorLabel.rectTransform.anchoredPosition = labelHome;
         }
     }
