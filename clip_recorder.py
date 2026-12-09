@@ -25,12 +25,19 @@ from PIL import Image, ImageDraw, ImageFont
 
 import squat_criteria as sc
 
-RING_SECONDS = 8.0       # เก็บย้อนหลังนานพอสำหรับ 1 รอบ + เผื่อ (ค่าตั้งต้น)
+RING_SECONDS = 15.0      # เก็บย้อนหลังต้อง >= MAX_REP_S (12 วิ ในเกณฑ์) + เผื่อก่อน/หลังรอบ — เดิม 8 วิ ตัดต้นรอบที่ยาวทิ้ง (ค่าตั้งต้น; JPEG 480px ~11 MB)
 RING_SHORT_SIDE = 480    # ด้านสั้นของภาพที่เก็บ/ในคลิป (ภาพแนวตั้งหรือแนวนอนก็ได้)
 JPEG_QUALITY = 75
-CLIP_PAD_S = 0.7         # เผื่อก่อน/หลังช่วงที่ผิด
+CLIP_PAD_S = 0.7         # เผื่อก่อน/หลังช่วงที่ผิด (เฉพาะทางเก่าที่ไม่ได้ส่งช่วงของรอบมา)
 CLIP_MIN_S = 2.0         # คลิปสั้นสุด
-CLIP_MAX_REAL_S = 4.0    # ช่วงจริงที่ตัดมาสูงสุดต่อคลิป (สโลว์ 0.4× + หยุดภาพ → คลิปยาวไม่เกิน ~13 วิ) เดิมไม่จำกัด เจอ 18.5 วิ
+CLIP_MAX_REAL_S = 4.0    # (ทางเก่า: เรียก plan_window โดยไม่ส่ง rep_span) ช่วงจริงสูงสุดต่อคลิป — ทางปกติของเกมตัดทั้งรอบ ดู CLIP_MAX_OUT_S
+CLIP_REP_PAD_S = 0.6     # คลิปทั้งรอบ: เผื่อก่อนเริ่มย่อ (ให้เห็นท่ายืนก่อนลง) (ค่าตั้งต้น)
+CLIP_TAIL_S = 0.4        # คลิปทั้งรอบ: เผื่อหลังยืนสุด
+CLIP_MAX_OUT_S = 15.0    # ความยาวไฟล์คลิปสูงสุด (วินาทีของวิดีโอ): เกินแล้วเร่งช่วงปกติ/ลดสโลว์/ลดเวลาหยุดภาพตามลำดับ
+NORMAL_SPEED = 1.0       # ช่วงที่ไม่ผิดเล่นความเร็วจริง (สโลว์/หยุดภาพเฉพาะช่วงผิด)
+NORMAL_SPEED_MAX = 3.0   # เร่งช่วงปกติได้สูงสุดเท่านี้ก่อนจะไปลดสโลว์ (ตอนรอบยาวมากจนเกิน CLIP_MAX_OUT_S)
+HOLD_MIN_S = 0.6         # ลดเวลาหยุดภาพได้ถึงเท่านี้ (ถ้ายังเกิน)
+BAR_H = 10               # แถบเวลาใต้ภาพ (px)
 HILITE_PAD_S = 0.15      # ขยายช่วงไฮไลต์เล็กน้อยให้เห็นชัด
 OUT_FPS = 30             # เฟรมเรตของไฟล์คลิป
 SLOW = 0.4               # ความเร็วเล่น (0.4 = ช้าลง 2.5 เท่า) — ค่าตั้งต้น ปรับตามที่คนอ่านทัน
@@ -235,23 +242,18 @@ def _decode(jpg, size):
     return cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
 
 
-def _timeline(t_first, t_last, freezes):
-    """ลำดับเฟรมของคลิป: yield (ts, frozen_ann) ต่อ 1 เฟรมที่เขียนจริง (frozen_ann=None = เล่นสโลว์ปกติ)
-    ใช้ร่วมกันระหว่างตอนวาดคลิปกับตอนทำไฟล์ข้อความ (captions) เพื่อให้เวลาตรงกับเฟรมในวิดีโอเสมอ"""
-    step = SLOW / OUT_FPS
-    ts, done = t_first, set()
-    while ts <= t_last + 1e-9:
-        for k, (p, _cid, a) in enumerate(freezes):
-            if k not in done and p <= ts:
-                done.add(k)
-                for _ in range(int(HOLD_S * OUT_FPS)):
-                    yield p, a
-        yield ts, None
-        ts += step
-    for k, (p, _cid, a) in enumerate(freezes):   # จุดหยุดที่ยังไม่ถึง (กันตกหล่น)
-        if k not in done:
-            for _ in range(int(HOLD_S * OUT_FPS)):
-                yield p, a
+class _Plan:
+    """ความเร็วเล่นของคลิป: ช่วงที่ไม่ผิด = normal (ความเร็วจริง), ช่วงผิด = slow, จุดหยุดภาพ hold วินาที
+    คำนวณให้ความยาวไฟล์ไม่เกิน CLIP_MAX_OUT_S"""
+
+    def __init__(self, spans, normal, slow, hold):
+        self.spans, self.normal, self.slow, self.hold = spans, normal, slow, hold
+
+    def speed(self, ts):
+        return self.slow if self.in_slow(ts) else self.normal
+
+    def in_slow(self, ts):
+        return any(s0 <= ts <= s1 for s0, s1 in self.spans)
 
 
 def _freezes(annotations, t_first, t_last):
@@ -259,7 +261,84 @@ def _freezes(annotations, t_first, t_last):
                     a["check_id"], a) for a in annotations), key=lambda x: (x[0], x[1]))[:MAX_FREEZES]
 
 
-def build_captions(entries, annotations, rep_id, size, fps=None):
+def _make_plan(annotations, t_first, t_last, n_freeze):
+    spans = []
+    for a in sorted(annotations, key=lambda a: a["start_s"]):
+        s0, s1 = max(t_first, a["start_s"] - HILITE_PAD_S), min(t_last, a["end_s"] + HILITE_PAD_S)
+        if s1 <= s0:
+            continue
+        if spans and s0 <= spans[-1][1]:
+            spans[-1] = (spans[-1][0], max(spans[-1][1], s1))
+        else:
+            spans.append((s0, s1))
+    slow_real = sum(e - b for b, e in spans)
+    norm_real = max(t_last - t_first - slow_real, 0.0)
+    vn, vs, hold = NORMAL_SPEED, SLOW, HOLD_S
+
+    def total():
+        return norm_real / vn + slow_real / vs + n_freeze * hold
+    if total() > CLIP_MAX_OUT_S:                         # 1) เร่งช่วงปกติ
+        room = CLIP_MAX_OUT_S - slow_real / vs - n_freeze * hold
+        vn = min(NORMAL_SPEED_MAX, norm_real / room) if room > 0.5 else NORMAL_SPEED_MAX
+        vn = max(vn, NORMAL_SPEED)
+    if total() > CLIP_MAX_OUT_S:                         # 2) ลดสโลว์ (เล่นเร็วขึ้นในช่วงผิด) ไม่เกินความเร็วจริง
+        room = CLIP_MAX_OUT_S - norm_real / vn - n_freeze * hold
+        vs = min(NORMAL_SPEED, slow_real / room) if room > 0.5 else NORMAL_SPEED
+        vs = max(vs, SLOW)
+    if total() > CLIP_MAX_OUT_S:                         # 3) ลดเวลาหยุดภาพ
+        hold = max(HOLD_MIN_S, (CLIP_MAX_OUT_S - norm_real / vn - slow_real / vs) / max(n_freeze, 1))
+    if total() > CLIP_MAX_OUT_S + 1e-6:                  # 4) ทางสุดท้าย: เร่งทั้งคลิปให้พอดี (รอบยาวผิดปกติ)
+        k = total() / CLIP_MAX_OUT_S
+        vn, vs = vn * k, vs * k
+    return _Plan(spans, vn, vs, hold)
+
+
+def _timeline(t_first, t_last, freezes, plan):
+    """ลำดับเฟรมของคลิป: yield (ts, frozen_ann) ต่อ 1 เฟรมที่เขียนจริง (frozen_ann=None = เล่นต่อ)
+    ช่วงที่ไม่ผิดเดินตามความเร็วจริง ช่วงผิดสโลว์ (plan) — ใช้ร่วมกันระหว่างตอนวาดคลิปกับตอนทำไฟล์ข้อความ (captions)
+    เพื่อให้เวลาตรงกับเฟรมในวิดีโอเสมอ"""
+    ts, done = t_first, set()
+    hold_n = int(round(plan.hold * OUT_FPS))
+    while ts <= t_last + 1e-9:
+        for k, (p, _cid, a) in enumerate(freezes):
+            if k not in done and p <= ts:
+                done.add(k)
+                for _ in range(hold_n):
+                    yield p, a
+        yield ts, None
+        ts += plan.speed(ts) / OUT_FPS
+    for k, (p, _cid, a) in enumerate(freezes):   # จุดหยุดที่ยังไม่ถึง (กันตกหล่น)
+        if k not in done:
+            for _ in range(hold_n):
+                yield p, a
+
+
+def _strip_layout(annotations, w, burn_text):
+    """แถบข้อความ "ใต้ภาพกล้อง" (ไม่ทับตัวคน/เท้า): คืน (strip_h, fonts, max_lines) — burn_text=False → ไม่มีแถบข้อความ (0)"""
+    if not burn_text:
+        return 0, None, 0
+    cap_size = int(min(30, max(18, w / 20)))
+    f_cap, f_lab, f_title = _font(cap_size), _font(max(16, cap_size - 2)), _font(cap_size + 2)
+    n_max = 1
+    for a in annotations:
+        for rows in _strip_rows(a, True):
+            n_max = max(n_max, sum(len(_wrap(t, f_cap, w - 24)) for t, _c in rows))
+    line_h = int(f_cap.size * 1.35)
+    head_h = int(f_title.size * 1.5)
+    return (BAR_H + head_h + line_h * n_max + 12 + 1) // 2 * 2, (f_cap, f_lab, f_title), n_max      # สูงเลขคู่ (yuv420p)
+
+
+def _strip_rows(a, is_act):
+    """ข้อความ 3 บรรทัดของข้อที่แสดง: [rows_when_active, rows_when_not]"""
+    act = [(f"ข้อ {a['check_id']} {a['name']}: {a['what_wrong']}", RED)]
+    if a.get("detail"):
+        act.append((a["detail"], (0, 220, 255)))
+    act.append((f"แก้: {a['how_to_fix']}", WHITE))
+    idle = [(f"(ข้อ {a['check_id']} {a['name']})", GREY), (f"แก้: {a['how_to_fix']}", GREY)]
+    return (act, idle)
+
+
+def build_captions(entries, annotations, rep_id, size, fps=None, strip_h=0):
     """ข้อความที่คลิปต้องโชว์ เป็น "ข้อมูล" แยกจากภาพ (ให้ Unity วาดเองด้วยฟอนต์/ตำแหน่งของเกม ไม่ต้องใช้ข้อความที่ฝังในวิดีโอ)
     เวลาทั้งหมดเป็นวินาทีของ "ไฟล์วิดีโอ" (หลังสโลว์/หยุดภาพแล้ว) ไม่ใช่เวลาจริงตอนเล่น"""
     fps = fps or OUT_FPS
@@ -267,9 +346,10 @@ def build_captions(entries, annotations, rep_id, size, fps=None):
         return None
     t_first, t_last = float(entries[0][0]), float(entries[-1][0])
     freezes = _freezes(annotations, t_first, t_last)
+    plan = _make_plan(annotations, t_first, t_last, len(freezes))
     n = 0
     first, last, fz = {}, {}, {}
-    for ts, fa in _timeline(t_first, t_last, freezes):
+    for ts, fa in _timeline(t_first, t_last, freezes, plan):
         for i, a in enumerate(annotations):
             if fa is a:
                 lo, hi = fz.get(i, (n, n))
@@ -294,16 +374,19 @@ def build_captions(entries, annotations, rep_id, size, fps=None):
             c["freeze_start_s"] = round(fz[i][0] / fps, 3)
             c["freeze_end_s"] = round((fz[i][1] + 1) / fps, 3)
         caps.append(c)
-    return {"rep_id": rep_id, "width": int(size[0]), "height": int(size[1]), "orientation":
-            "portrait" if size[1] > size[0] else "landscape", "fps": fps, "duration_s": round(n / fps, 3),
-            "slow_factor": SLOW, "captions": caps}
+    full_h = int(size[1]) + int(strip_h)                 # ความสูงไฟล์วิดีโอ = ภาพกล้อง + แถบข้อความใต้ภาพ (ถ้าฝังข้อความ)
+    return {"rep_id": rep_id, "width": int(size[0]), "height": full_h, "image_height": int(size[1]), "strip_height": int(strip_h),
+            "orientation": "portrait" if full_h > size[0] else "landscape", "fps": fps, "duration_s": round(n / fps, 3),
+            "slow_factor": round(plan.slow, 3), "normal_speed": round(plan.normal, 3), "hold_s": round(plan.hold, 3),
+            "captions": caps}
 
 
 def iter_clip_frames(entries, annotations, rep_id, size=None, burn_text=True):
-    """สร้างเฟรมของคลิป (generator) — ทำให้อ่านทันกว่าเล่นจริง:
-    - สโลว์ SLOW เท่า (แสดงเฟรมจริงซ้ำ ไม่ผสมเฟรม เพื่อไม่ให้เกิดภาพซ้อน)
+    """สร้างเฟรมของคลิป (generator) — ทั้งรอบ (ก่อนย่อ → ยืนสุด):
+    - ช่วงที่ไม่ผิดเล่นความเร็วจริง; ช่วงผิดสโลว์ (SLOW เท่า แสดงเฟรมจริงซ้ำ ไม่ผสมเฟรม ไม่ให้เกิดภาพซ้อน)
     - หยุดภาพ HOLD_S วินาทีที่จุดผิดชัดสุด (สูงสุด MAX_FREEZES จุด) พร้อมสปอตไลต์วงแดงเต้นๆ ที่จุดผิด
-    - ป้ายสั้นๆ ที่จุดผิด + ข้อความ 3 บรรทัด: ผิดอะไร / ตัวเลข / แก้ยังไง"""
+    - ข้อความ (ผิดอะไร / ตัวเลข / แก้ยังไง) อยู่ในแถบ "ใต้ภาพกล้อง" ไม่ทับตัวคน/เท้า (ไม่ฝังข้อความ = ไม่มีแถบ แถบเวลาวางทับขอบล่างบางๆ)
+    ความสูงของเฟรมที่ได้ = ภาพกล้อง + แถบ (ดู strip_height)"""
     if not entries:
         return
     times = np.array([e[0] for e in entries])
@@ -318,11 +401,36 @@ def iter_clip_frames(entries, annotations, rep_id, size=None, burn_text=True):
             cache[i] = _decode(jpgs[i], size)
         return cache[i]
     h, w = img_at(0).shape[:2]
-    cap_size = int(min(30, max(18, w / 20)))
-    f_cap, f_lab = _font(cap_size), _font(max(16, cap_size - 2))
-    f_title = _font(cap_size + 2)
+    strip_h, fonts, _n = _strip_layout(annotations, w, burn_text)
+    if fonts is None:
+        cap_size = int(min(30, max(18, w / 20)))
+        f_cap, f_lab, f_title = _font(cap_size), _font(max(16, cap_size - 2)), _font(cap_size + 2)
+    else:
+        f_cap, f_lab, f_title = fonts
+    line_h = int(f_cap.size * 1.35)
+    head_h = int(f_title.size * 1.5)
     t_first, t_last = float(times[0]), float(times[-1])
     span_total = max(t_last - t_first, 1e-6)
+    strip_cache: dict = {}                            # ข้อความในแถบเปลี่ยนไม่บ่อย → วาดด้วย PIL แค่ตอนเปลี่ยน (เร็วขึ้นมาก)
+
+    def text_strip(shown, is_act, frozen, badge_slow):
+        key = (id(shown), is_act, frozen, badge_slow)
+        if key not in strip_cache:
+            if len(strip_cache) > 40:
+                strip_cache.clear()
+            st = np.full((strip_h - BAR_H, w, 3), (24, 24, 24), np.uint8)
+            tx = _Texts()
+            tx.add(f"ครั้งที่ {rep_id}", (12, 4), f_title, WHITE)
+            badge = "หยุดภาพ" if frozen else (f"สโลว์ x{plan.slow:g}" if badge_slow else "ความเร็วปกติ")
+            tx.add(badge, (w - f_cap.getlength(badge) - 14, 6), f_lab, (0, 220, 255) if frozen else (200, 200, 200))
+            if shown is not None:
+                rows = _strip_rows(shown, is_act)[0 if is_act else 1]
+                lines = [(ln, col) for text, col in rows for ln in _wrap(text, f_cap, w - 24)]
+                for j, (ln, col) in enumerate(lines):
+                    tx.add(ln, (12, head_h + j * line_h), f_cap, col)
+            tx.flush(st)
+            strip_cache[key] = st
+        return strip_cache[key]
 
     def sample(ts):
         i1 = int(np.clip(np.searchsorted(times, ts, side="right"), 1, max(len(times) - 1, 1)))
@@ -339,6 +447,7 @@ def iter_clip_frames(entries, annotations, rep_id, size=None, burn_text=True):
 
     # จุดหยุดภาพ: เรียงตามเวลา เอาไม่เกิน MAX_FREEZES จุด
     freezes = _freezes(annotations, t_first, t_last)
+    plan = _make_plan(annotations, t_first, t_last, len(freezes))
 
     def compose(ts, frozen_ann, anim):
         frozen = frozen_ann is not None
@@ -348,7 +457,6 @@ def iter_clip_frames(entries, annotations, rep_id, size=None, burn_text=True):
         red = set()
         for a in act:
             red.update(CHECK_JOINTS.get(a["check_id"], ()))
-        texts = _Texts()
         # สปอตไลต์ตอนหยุดภาพ: หรี่ทั้งภาพ เหลือวงสว่างรอบจุดที่ผิด
         if frozen and focus and lm is not None:
             ids = set()
@@ -364,55 +472,37 @@ def iter_clip_frames(entries, annotations, rep_id, size=None, burn_text=True):
             pulse = 1.0 + 0.12 * np.sin(anim * 0.5)
             cv2.circle(img, (int(c[0]), int(c[1])), int(r * pulse), RED, 3, cv2.LINE_AA)
         draw_skeleton(img, lm, vis, red)
-        # ป้ายสั้นที่จุดผิด
-        if lm is not None and burn_text:
-            for idx, a in enumerate(focus or act):
-                c = _joint_center(lm, CHECK_JOINTS.get(a["check_id"], (0,)))
-                label = joint_label(a)
-                lw = int(f_lab.getlength(label))
-                lx = int(np.clip(c[0] * w + 14, 4, max(w - lw - 14, 5)))
-                ly = int(np.clip(c[1] * h - 34 + idx * f_lab.size * 1.7, 4, h - 40))
-                cv2.rectangle(img, (lx - 5, ly - 2), (lx + lw + 7, ly + int(f_lab.size * 1.4)), (0, 0, 120), -1)
-                texts.add(label, (lx, ly), f_lab, WHITE)
-        # แถบเวลา
-        bar_y = h - 8
-        cv2.rectangle(img, (0, bar_y), (w, h), (40, 40, 40), -1)
+        shown = (focus or act or [None])[0] or min(
+            annotations, key=lambda a: min(abs(ts - a["start_s"]), abs(ts - a["end_s"])), default=None)
+        # แถบเวลา (ช่วงแดง = ช่วงที่ผิด)
+        if burn_text:
+            canvas = np.empty((h + strip_h, w, 3), np.uint8)
+            canvas[:h] = img
+            bar = canvas[h:h + BAR_H]
+            bar[:] = (40, 40, 40)
+            by0, by1 = 0, BAR_H
+        else:
+            canvas, bar, by0, by1 = img, img, h - 8, h
         for a in annotations:
             x0 = int((a["start_s"] - t_first) / span_total * w)
             x1 = int((a["end_s"] - t_first) / span_total * w)
-            cv2.rectangle(img, (max(x0, 0), bar_y), (min(max(x1, x0 + 3), w), h), RED, -1)
+            cv2.rectangle(bar, (max(x0, 0), by0), (min(max(x1, x0 + 3), w), by1), RED, -1)
         xc = int((ts - t_first) / span_total * w)
-        cv2.line(img, (xc, bar_y - 3), (xc, h), WHITE, 2)
-        # ข้อความ 3 บรรทัด (ขึ้นบน/ลงล่าง เลือกฝั่งที่ไม่บังจุดผิด)
-        shown = (focus or act or [None])[0] or min(
-            annotations, key=lambda a: min(abs(ts - a["start_s"]), abs(ts - a["end_s"])), default=None)
-        if shown is not None and burn_text:
-            is_act = shown in act
-            rows = [(f"ข้อ {shown['check_id']} {shown['name']}: {shown['what_wrong']}" if is_act
-                     else f"(ข้อ {shown['check_id']} {shown['name']})", RED if is_act else GREY)]
-            if is_act and shown.get("detail"):
-                rows.append((shown["detail"], (0, 220, 255)))
-            rows.append((f"แก้: {shown['how_to_fix']}", WHITE if is_act else GREY))
-            lines = [(ln, col) for text, col in rows for ln in _wrap(text, f_cap, w - 24)]
-            line_h = int(f_cap.size * 1.35)
-            box_h = line_h * len(lines) + 10
-            cy = _joint_center(lm, CHECK_JOINTS.get(shown["check_id"], (0,)))
-            on_top = cy is not None and cy[1] > 0.5            # จุดผิดอยู่ครึ่งล่างของภาพ → ข้อความขึ้นข้างบน
-            top = 46 if on_top else bar_y - 6 - box_h
-            ov = img.copy()
-            cv2.rectangle(ov, (0, top), (w, top + box_h), (0, 0, 0), -1)
-            cv2.addWeighted(ov, 0.7, img, 0.3, 0, img)
-            for j, (ln, col) in enumerate(lines):
-                texts.add(ln, (12, top + 5 + j * line_h), f_cap, col)
+        cv2.line(bar, (xc, by0), (xc, by1), WHITE, 2)
         if burn_text:
-            texts.add(f"ครั้งที่ {rep_id}", (12, 8), f_title, WHITE)
-            badge = "หยุดภาพ" if frozen else f"สโลว์ x{SLOW:g}"
-            texts.add(badge, (w - f_cap.getlength(badge) - 14, 8), f_lab, (0, 220, 255) if frozen else (200, 200, 200))
-        texts.flush(img)
-        return img
+            canvas[h + BAR_H:] = text_strip(shown, bool(shown is not None and shown in act or frozen), frozen, plan.in_slow(ts))
+        return canvas
 
-    for anim, (ts, fa) in enumerate(_timeline(t_first, t_last, freezes)):
+    for anim, (ts, fa) in enumerate(_timeline(t_first, t_last, freezes, plan)):
         yield compose(ts, fa, anim)
+
+
+def strip_height(annotations, w, burn_text=True):
+    """ความสูงแถบข้อความใต้ภาพที่ iter_clip_frames จะต่อให้ (0 = ไม่ฝังข้อความ)"""
+    return _strip_layout(annotations, w, burn_text)[0]
+
+
+_ACTIVE: dict = {"proc": None}                          # ffmpeg ที่กำลังเขียนคลิปอยู่ (มีทีละตัว: เธรดตัดคลิปมีเธรดเดียว)
 
 
 def write_mp4(path: str, frames, fps: float, size) -> int:
@@ -430,6 +520,7 @@ def write_mp4(path: str, frames, fps: float, size) -> int:
                "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
                "-movflags", "+faststart", "-f", "mp4", part]
         p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        _ACTIVE["proc"] = p                              # ให้ ClipRecorder.shutdown() ฆ่าได้ตอนปิดโปรแกรม (Unity ฆ่าเราหลัง 3 วิ)
         for f in frames:
             p.stdin.write(f.tobytes())
             n += 1
@@ -443,6 +534,8 @@ def write_mp4(path: str, frames, fps: float, size) -> int:
     except Exception as exc:                          # noqa: BLE001
         print(f"[clip] เขียนคลิปไม่ได้: {exc}", file=sys.stderr, flush=True)
     finally:
+        if _ACTIVE.get("proc") is p:
+            _ACTIVE["proc"] = None
         if p is not None and p.poll() is None:        # ตัวสร้างเฟรมพังกลางทาง → อย่าทิ้ง ffmpeg ค้างอยู่
             p.kill()
             p.wait()
@@ -464,13 +557,23 @@ class ClipRecorder:
         self.out_dir = Path(out_dir).resolve()
         self.out_dir.mkdir(parents=True, exist_ok=True)
         self._q: queue.Queue = queue.Queue()
+        self.shutting_down: str | None = None            # ตั้งตอน shutdown() ฆ่า ffmpeg: ใช้เป็นเหตุผลใน clip_ready.error ของคลิปที่ถูกตัด
         self.captions: dict = {}                        # rep_id -> พาธ .captions.json ที่เขียนสำเร็จจริง (เขียนไม่ได้ = ไม่มีคีย์)
         self.errors: dict = {}                          # rep_id -> ข้อความสั้นๆ ว่าคลิปล้มเพราะอะไร (App อ่านไปใส่ clip_ready.error)
         self._worker = threading.Thread(target=self._run, daemon=True)
         self._worker.start()
 
-    def plan_window(self, annotations):
-        """ช่วงเวลาของคลิป: จากต้นข้อผิดแรก-PAD ถึงท้ายข้อผิดสุดท้าย+PAD (ยาวไม่ต่ำกว่า CLIP_MIN_S)"""
+    def plan_window(self, annotations, rep_span=None):
+        """ช่วงเวลา (จริง) ที่จะตัดมาทำคลิป
+        - rep_span=(t_start, t_end) (ทางปกติของเกม): ทั้งรอบ = เริ่มย่อ-CLIP_REP_PAD_S ถึงยืนสุด+CLIP_TAIL_S (รวมช่วงที่ผิดด้วย)
+          ความยาวไฟล์ถูกคุมที่ CLIP_MAX_OUT_S ตอนสร้างเฟรม (เร่งช่วงปกติ/ลดสโลว์) ไม่ใช่ตัดช่วงจริงทิ้ง
+        - ไม่ส่ง rep_span (ทางเก่า): จากต้นข้อผิดแรก-PAD ถึงท้ายข้อผิดสุดท้าย+PAD ไม่เกิน CLIP_MAX_REAL_S"""
+        if rep_span is not None:
+            t0, t1 = float(rep_span[0]) - CLIP_REP_PAD_S, float(rep_span[1]) + CLIP_TAIL_S
+            if annotations:
+                t0 = min(t0, min(a["start_s"] for a in annotations) - HILITE_PAD_S)
+                t1 = max(t1, max(a["end_s"] for a in annotations) + HILITE_PAD_S)
+            return t0, t1
         t0 = min(a["start_s"] for a in annotations) - CLIP_PAD_S
         t1 = max(a["end_s"] for a in annotations) + CLIP_PAD_S
         if t1 - t0 > CLIP_MAX_REAL_S:
@@ -484,11 +587,12 @@ class ClipRecorder:
             t0, t1 = mid - CLIP_MIN_S / 2, mid + CLIP_MIN_S / 2
         return t0, t1
 
-    def save_async(self, rep_id: int, annotations: list, fps: float = 30.0, on_done=None, tag: str = "") -> str | None:
-        """คืนพาธไฟล์ที่จะได้ (ไฟล์พร้อมเมื่อ on_done(path, duration_s) ถูกเรียก) หรือ None ถ้าไม่มีข้อผิด"""
+    def save_async(self, rep_id: int, annotations: list, fps: float = 30.0, on_done=None, tag: str = "", rep_span=None) -> str | None:
+        """คืนพาธไฟล์ที่จะได้ (ไฟล์พร้อมเมื่อ on_done(path, duration_s) ถูกเรียก) หรือ None ถ้าไม่มีข้อผิด
+        rep_span=(t_start_s, t_end_s) ของรอบ → คลิปคลุมทั้งรอบ (ไม่ส่ง = ทางเก่า เฉพาะช่วงที่ผิด)"""
         if not annotations:
             return None
-        t0, t1 = self.plan_window(annotations)
+        t0, t1 = self.plan_window(annotations, rep_span)
         entries = self.ring.window(t0, t1)              # snapshot ทันที ก่อนที่ ring จะถูกทับ
         name = f"rep{rep_id:03d}_{'-'.join(str(a['check_id']) for a in annotations)}{tag}.mp4"
         path = str(self.out_dir / name)
@@ -503,10 +607,11 @@ class ClipRecorder:
             try:
                 if entries:
                     h, w = _decode(entries[0][1], size).shape[:2]
-                    n = write_mp4(path, iter_clip_frames(entries, annotations, rep_id, (w, h), burn_text), OUT_FPS, (w, h))
+                    sh = strip_height(annotations, w, burn_text)
+                    n = write_mp4(path, iter_clip_frames(entries, annotations, rep_id, (w, h), burn_text), OUT_FPS, (w, h + sh))
                     if n:                               # ไฟล์ข้อความคู่กับคลิป: <ชื่อคลิป>.captions.json (เขียนไม่ได้ต้องไม่ทำให้คลิปเสีย)
                         try:
-                            cap = build_captions(entries, annotations, rep_id, (w, h))
+                            cap = build_captions(entries, annotations, rep_id, (w, h), strip_h=sh)
                             cap["text_burned_in"] = bool(burn_text)
                             cap_path = Path(path).with_suffix(".captions.json")
                             cap_path.write_text(json.dumps(cap, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -517,7 +622,7 @@ class ClipRecorder:
                 print(f"[clip] error rep {rep_id}: {exc}", file=sys.stderr, flush=True)
                 self.errors[rep_id] = f"{type(exc).__name__}: {exc}"[:120]
             if not n and rep_id not in self.errors:
-                self.errors[rep_id] = "ไม่มีเฟรมให้สร้างคลิป" if not entries else "เขียนไฟล์วิดีโอไม่สำเร็จ"
+                self.errors[rep_id] = (self.shutting_down or "เขียนไฟล์วิดีโอไม่สำเร็จ") if entries else "ไม่มีเฟรมให้สร้างคลิป"
             try:
                 if on_done:
                     on_done(path if n else None, round(n / OUT_FPS, 2) if n else None)
@@ -528,7 +633,7 @@ class ClipRecorder:
 
     def abandon(self, reason: str = "ปิดโปรแกรมก่อนสร้างคลิปเสร็จ") -> int:
         """ยกเลิกคลิปที่ยังไม่เริ่มสร้าง (ตอนปิดโปรแกรมเกินเวลารอ): เรียก on_done(None, None) ให้ทุกอัน เพื่อให้เกมได้ clip_ready status=failed
-        ไม่ใช่เงียบ; คืนจำนวนที่ยกเลิก (อันที่กำลังสร้างอยู่ไม่แตะ)"""
+        ไม่ใช่เงียบ; คืนจำนวนที่ยกเลิก (อันที่กำลังสร้างอยู่ไม่แตะ — ใช้ shutdown() ถ้าต้องการหยุดอันนั้นด้วย)"""
         n = 0
         while True:
             try:
@@ -544,6 +649,28 @@ class ClipRecorder:
                 print(f"[clip] on_done error rep {rep_id}: {exc}", file=sys.stderr, flush=True)
             finally:
                 self._q.task_done()
+
+    def shutdown(self, wait_s: float = 2.0, reason: str = "ปิดโปรแกรมก่อนสร้างคลิปเสร็จ") -> dict:
+        """ปิดโปรแกรมแบบมีเวลาจำกัด (Unity ฆ่าโปรเซสหลังปิดกล้อง ~3 วิ — ดู NOTES_FOR_UNITY N2):
+        รอคลิปที่ค้างไม่เกิน wait_s → ที่เหลือยกเลิกทั้งคิว (clip_ready failed), ฆ่า ffmpeg ของคลิปที่กำลังเขียน
+        (ไฟล์ .part ถูกลบโดย write_mp4) แล้วรอเธรดตัดคลิปปิดงานของมันอีกสั้นๆ; คืนสรุป {"finished","abandoned","killed"}"""
+        import time
+        if self.wait(wait_s):
+            return {"finished": True, "abandoned": 0, "killed": False}
+        n = self.abandon(reason)
+        proc = _ACTIVE.get("proc")
+        killed = False
+        if proc is not None and proc.poll() is None:
+            self.shutting_down = reason                 # ให้ _run ใช้เป็น error ของคลิปที่ถูกฆ่า
+            try:
+                proc.kill()
+                killed = True
+            except OSError:
+                pass
+        end = time.monotonic() + 1.0
+        while self._q.unfinished_tasks and time.monotonic() < end:   # ให้เธรดตัดคลิปเรียก on_done ของอันที่ถูกฆ่าให้เสร็จ
+            time.sleep(0.02)
+        return {"finished": not self._q.unfinished_tasks, "abandoned": n, "killed": killed}
 
     def pending(self) -> int:
         """จำนวนคลิปที่ยังค้างคิว/กำลังสร้าง"""

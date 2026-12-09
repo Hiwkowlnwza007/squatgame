@@ -1359,10 +1359,14 @@ def rep_payload(rep_id: int, rep: Rep, results: list, clip_path: str | None = No
                 "what_wrong": "; ".join(r["issues"]), "detail": _safe_text(detail_text, r), "detail_tech": _safe_text(detail_text_tech, r),
                 "how_to_fix": tip_for(r),
             })
+    # ข้อที่ "นับโทษ" (PENALIZED_IDS) แต่วัดไม่ได้ในรอบนี้ (ok=None): correct=true ในกรณีนี้แปลว่า "ไม่พบความผิด" ไม่ใช่ "ตรวจแล้วถูก"
+    # → เกมที่อยากเข้มงวดดูฟิลด์นี้ได้ (ไม่เปลี่ยน ok/correct ใดๆ) — พบ 1/198 รอบในคลิปทดสอบ
+    unmeasured_pen = [r["id"] for r in results if r.get("ok") is None and (PENALIZED_IDS is None or r["id"] in PENALIZED_IDS)]
     return _py({
         "rep_id": rep_id, "correct": not pen, "quality": quality, "damage": damage,
         "t_start_s": t0, "t_end_s": t1, "clip": clip_path,
         "penalty_ids": [r["id"] for r in pen],
+        "unmeasured_penalized_ids": unmeasured_pen,
         "annotations": annotations, "checks": results, "aux": _safe_aux(rep, base),
     })
 

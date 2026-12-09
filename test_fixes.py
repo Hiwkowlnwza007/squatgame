@@ -347,7 +347,7 @@ def main():
     rec = cr2.ClipRecorder(ring, tempfile.gettempdir())
     anns = [{"check_id": 8, "start_s": 10.0, "end_s": 16.0, "peak_s": 13.0},
             {"check_id": 9, "start_s": 10.5, "end_s": 15.5, "peak_s": 13.2}]
-    p0, p1 = rec.plan_window(anns)
+    p0, p1 = rec.plan_window(anns)          # ทางเก่า (ไม่ส่ง rep_span) ยังจำกัดช่วงจริง; ทางของเกมส่ง rep_span → ดู test_unity_clips.py
     ok &= check(f"ช่วงผิด 6 วิ → คลิปจริงไม่เกิน {cr2.CLIP_MAX_REAL_S:g} วิ และยังครอบจุดหยุดภาพ",
                 (p1 - p0) <= cr2.CLIP_MAX_REAL_S + 1e-6 and p0 < 13.0 < p1 and p0 < 13.2 < p1, f"{p0:.1f}-{p1:.1f}")
 
@@ -747,12 +747,15 @@ def main():
             cap = json.loads(Path(p3).with_suffix(".captions.json").read_text(encoding="utf-8"))
             v3 = _cv2.VideoCapture(p3)
             nfr = int(v3.get(_cv2.CAP_PROP_FRAME_COUNT))
+            v3h = v3.get(_cv2.CAP_PROP_FRAME_HEIGHT)
             v3.set(_cv2.CAP_PROP_POS_FRAMES, 5)
-            means[burn] = float(v3.read()[1][0:46].std())      # แถบบนที่มีข้อความ "ครั้งที่/สโลว์" (พื้นเรียบ std ≈ 0)
+            fr5 = v3.read()[1]
+            means[burn] = float(fr5[-90:-14].std())            # แถบข้อความใต้ภาพ (ข้อความ "ครั้งที่/ข้อ/แก้") — ไม่ฝัง = ภาพเรียบ std ≈ 0 (ข้อความไม่ทับภาพกล้องอีกแล้ว)
             v3.release()
             c0 = cap["captions"][0]
             ok &= check(f"captions.json (burn={burn}) ระยะเวลา/ขนาดตรงกับวิดีโอ",
-                        abs(cap["duration_s"] - nfr / 30) < 0.04 and cap["width"] == 480 and cap["height"] == 640
+                        abs(cap["duration_s"] - nfr / 30) < 0.04 and cap["width"] == 480 and cap["image_height"] == 640
+                        and cap["height"] == 640 + cap["strip_height"] == int(v3h) and (cap["strip_height"] > 0) is burn
                         and cap["orientation"] == "portrait" and cap["text_burned_in"] is burn)
             ok &= check(f"captions มีข้อความและช่วงหยุดภาพอยู่ในคลิป (burn={burn})",
                         c0["how_to_fix"] == "ดันเข่าออก" and 0 <= c0["start_s"] < c0["freeze_start_s"] < c0["freeze_end_s"] <= cap["duration_s"] + 0.04)
@@ -928,16 +931,20 @@ def main():
                 and np.array_equal(ct.orient_frame(fr), fr))
     seen = {}
     real_extract = ct.extract_raws
-    ct.extract_raws = lambda path, rotate=0, flip=False: (seen.update(rotate=rotate, flip=flip) or ([], 30.0))
-    try:
-        with tempfile.TemporaryDirectory() as tmp_ab:          # ห้ามแตะ clips\ ของผู้ใช้
-            sd.main(["--source", "try_clip/It-1F.mp4", "--auto-baseline", "--headless", "--quiet", "--rotate", "90",
-                     "--flip-source", "--clips-dir", tmp_ab, "--no-clips"])
-    except RuntimeError:
-        pass
-    finally:
-        ct.extract_raws = real_extract
-    ok &= check("--auto-baseline ส่ง rotate/flip ให้ extract_raws", seen == {"rotate": 90, "flip": True}, seen)
+    if not Path("try_clip/It-1F.mp4").exists():
+        print("[SKIP] --auto-baseline rotate/flip: ไม่พบ try_clip/It-1F.mp4 (คลิปไม่ได้อยู่ใน repo)")
+    else:
+        ct.extract_raws = lambda path, rotate=0, flip=False: (seen.update(rotate=rotate, flip=flip) or ([], 30.0))
+        try:
+            with tempfile.TemporaryDirectory() as tmp_ab:          # ห้ามแตะ clips\ ของผู้ใช้
+                sd.main(["--source", "try_clip/It-1F.mp4", "--auto-baseline", "--headless", "--quiet", "--rotate", "90",
+                         "--flip-source", "--clips-dir", tmp_ab, "--no-clips"])
+        except RuntimeError:
+            pass
+        finally:
+            ct.extract_raws = real_extract
+        ok &= check("--auto-baseline ส่ง rotate/flip ให้ extract_raws", seen == {"rotate": 90, "flip": True}, seen)
+    ct.extract_raws = real_extract
 
     def wide_raw(t, half_ank):
         r = standing_raw(t)

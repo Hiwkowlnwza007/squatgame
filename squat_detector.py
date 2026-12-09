@@ -38,6 +38,7 @@ MODEL_PATH = Path(__file__).with_name("pose_landmarker_lite.task")
 CAM_WIDTH, CAM_HEIGHT, CAM_FPS = 1280, 720, 30   # ความละเอียดกล้อง (ลดได้ถ้าเครื่องช้า)
 PREP_S = 3.0                 # เวลาให้เข้าท่าเตรียมก่อนเริ่ม Calibrate
 LOST_RESUME_S = 0.35         # เห็นตัวครบต่อเนื่องกี่วินาทีถึงเล่นต่อหลัง LOST
+QUIT_WAIT_GAME_S = 2.0       # ตอนปิดโปรแกรมที่เกมคุมอยู่ (--cmd-port): รอคลิปที่ค้างไม่เกินเท่านี้ (Unity ฆ่าโปรเซสหลังปิดกล้อง ~3 วิ, ปิดแอป 1.5 วิ) ค่าตั้งต้น
 TURN_END_S = 8.0             # แสดง Coach card กี่วินาทีก่อนเริ่มเทิร์นใหม่อัตโนมัติ (ค่าตั้งต้นของ --turn-end-s; 0 = รอเกมสั่ง)
 WINDOW = "Form Quest"
 REJECT_TH = {   # ข้อความบอกผู้เล่นเมื่อรอบไม่ถูกนับ (event rep_rejected)
@@ -185,6 +186,9 @@ class App:
         self.quit = False
         self.clip_index: list[dict] = []
         self.index_lock = threading.Lock()
+        self.rep_sent_at: dict = {}                      # rep_id -> time.monotonic() ตอนส่ง event rep (ใช้วัด wait_s ของคลิป)
+        self.clip_waits: list = []                       # wait_s ของคลิปที่เสร็จจริง (status ok) ใช้สรุป p50/max ตอนจบ
+        self.timing_lock = threading.Lock()
         self.calib_msg = ""
         self.calib_msg_t = -1e9
         if self.recorder is not None:
@@ -198,7 +202,7 @@ class App:
         d = Path(self.args.clips_dir)
         if not d.is_dir():
             return
-        for f in list(d.glob("rep*.mp4")) + list(d.glob("rep*.mp4.part")) + list(d.glob("rep*.captions.json")):
+        for f in list(d.glob("rep*.mp4")) + list(d.glob("rep*.mp4.part")) + list(d.glob("rep*.captions.json")) + list(d.glob("timing.jsonl")):
             try:
                 f.unlink()
             except OSError as exc:                       # เช่น Unity เปิดไฟล์ค้างอยู่ — ข้ามได้ ไม่ให้เกมล้ม
@@ -225,6 +229,18 @@ class App:
         except OSError:
             pass
         return False
+
+    def _log_timing(self, rep_id, status, wait_s):
+        """timing.jsonl ในโฟลเดอร์คลิป: 1 บรรทัด/รอบที่มีคลิป — ไว้วัดว่าคลิปใช้เวลาสร้างเท่าไรบนเครื่องจริง (ไม่ส่งภาพ/ข้อมูลส่วนตัว)"""
+        row = {"rep_id": rep_id, "rep_sent_at": round(self.rep_sent_at.get(rep_id, 0.0), 3),
+               "clip_ready_sent_at": round(self.rep_sent_at.get(rep_id, 0.0) + wait_s, 3), "wait_s": wait_s, "status": status,
+               "wall_time": time.strftime("%Y-%m-%dT%H:%M:%S")}
+        try:
+            with self.timing_lock:
+                with open(Path(self.args.clips_dir) / "timing.jsonl", "a", encoding="utf-8") as f:
+                    f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        except OSError as exc:
+            print(f"[clips] เขียน timing.jsonl ไม่ได้: {exc}", file=sys.stderr, flush=True)
 
     def _write_index(self, rep_id, path, dur, annotations, captions_path=None, text_burned_in=True):
         """clips/index.json = รายการคลิปทั้งเซสชัน ให้เกมอ่านตอนจบเกม (กันพลาด UDP/เกมเปิดทีหลัง)"""
@@ -527,6 +543,10 @@ class App:
                 cap = self.recorder.captions.pop(rid, None) if p else None      # จากผลจริงของ recorder (เขียนไม่ได้ = None)
                 burned = bool(self.recorder.burn_text)
                 index_ok = self._write_index(rid, p, dur, ann, cap, burned)
+                wait_s = round(time.monotonic() - self.rep_sent_at.get(rid, time.monotonic()), 2)
+                if p:
+                    self.clip_waits.append(wait_s)
+                self._log_timing(rid, "ok" if p else "failed", wait_s)
                 # pending_clips = คลิปที่ยังสร้างไม่เสร็จ (ไม่นับอันนี้) → เป็น 0 แปลว่าครบแล้ว
                 self.out.emit({"type": "clip_ready", "rep_id": rid, "path": p, "duration_s": dur,
                                "status": "ok" if p else "failed",
@@ -534,8 +554,11 @@ class App:
                                "captions_path": cap,
                                "text_burned_in": burned,
                                "pending_clips": max(self.recorder.pending() - 1, 0),
+                               "wait_s": wait_s,         # วินาทีตั้งแต่ส่ง rep จนส่ง clip_ready (เวลาสร้างคลิปรวมคิว) — เพิ่มเข้ามา ไม่กระทบฟิลด์เดิม
                                "index_ok": bool(index_ok)})     # false = เขียน index.json ไม่ได้ (ไฟล์ถูกเปิดค้าง) ให้ใช้ path ใน event นี้แทน
-            path = self.recorder.save_async(rid, payload["annotations"], self.fps, on_done=done)
+            self.rep_sent_at[rid] = time.monotonic()
+            path = self.recorder.save_async(rid, payload["annotations"], self.fps, on_done=done,
+                                            rep_span=(payload["t_start_s"], payload["t_end_s"]))   # คลิปคลุมทั้งรอบ (ก่อนย่อ → ยืนสุด)
         payload["clip"] = path
         payload["clip_status"] = "pending" if path else "none"
         lat = (time.perf_counter() - t_grab) * 1000
@@ -767,6 +790,9 @@ def build_parser():
                     help="เมนูอยู่ที่เกม (Unity): ไม่ทำตามปุ่ม Resume/Quit/Start และท่ามือ (pause/start) ของเมนูในตัว; ส่ง pointer ทุกสถานะ (พร้อม reason เมื่อไม่มีเคอร์เซอร์) และ gesture ให้เกมตัดสินเอง")
     ap.add_argument("--rotate", type=int, default=0, choices=[0, 90, 180, 270],
                     help="หมุนภาพจากกล้องตามเข็มนาฬิกา (กล้องตั้งแนวนอนแล้วคนดูนอน → ใช้ 90 หรือ 270) มีผลกับทั้งการตรวจ หน้าต่าง และคลิป")
+    ap.add_argument("--quit-wait-s", type=float, default=None,
+                    help="ตอนปิดโปรแกรม รอคลิปที่ค้างไม่เกินกี่วินาทีแล้วยกเลิก (ส่ง clip_ready failed + ฆ่า ffmpeg + ลบ .part) "
+                         "ค่าเริ่มต้น: มี --cmd-port (เกมคุมอยู่) = 2 วิ เพราะ Unity ฆ่าโปรเซสหลังปิดกล้อง ~3 วิ; ไม่มี = รอจนครบ")
     ap.add_argument("--cmd-port", type=int, default=0,
                     help="พอร์ต UDP รับคำสั่งจากเกม (start/pause/resume/next_turn/recalibrate/quit) 0 = ปิด")
     ap.add_argument("--no-turns", action="store_true",
@@ -909,8 +935,14 @@ def main(argv=None, source=None):
         src.close()
         cv2.destroyAllWindows()
         if app.recorder:
-            if not app.recorder.wait(min(600.0, 12.0 * max(1, app.recorder.pending()))):   # รอคลิปที่ค้างให้ครบ (วัดได้ 3-8 วิ/คลิป) แต่ไม่ค้างเกิน 10 นาที
-                app.recorder.abandon()                 # เกินเวลา: คลิปที่เหลือส่ง clip_ready status=failed แทนเงียบ
+            qw = getattr(args, "quit_wait_s", None)
+            if qw is None:
+                qw = QUIT_WAIT_GAME_S if cmd_sock is not None else None    # เกมคุมอยู่ (มี --cmd-port): Unity ฆ่าเราหลังปิดกล้อง ~3 วิ → รอสั้น; รันเองกับคลิป: รอให้ครบ
+            if qw is None:
+                if not app.recorder.wait(min(600.0, 30.0 * max(1, app.recorder.pending()))):   # รอคลิปที่ค้างให้ครบ แต่ไม่ค้างเกิน 10 นาที
+                    app.recorder.abandon()             # เกินเวลา: คลิปที่เหลือส่ง clip_ready status=failed แทนเงียบ
+            else:
+                app.recorder.shutdown(qw)              # รอไม่เกิน qw วิ แล้วยกเลิกคิว + ฆ่า ffmpeg ของคลิปที่กำลังเขียน (ลบ .part) ทุกรอบที่ค้างได้ clip_ready failed
             with app.index_lock:                      # เขียน index.json ซ้ำตอนปิด (ถ้าเขียนครั้งก่อนล้มเพราะไฟล์ถูกเปิดค้าง)
                 app._write_index_file()
     pm = app.proc_ms
@@ -919,6 +951,8 @@ def main(argv=None, source=None):
                             "p95": round(pct(pm, 95), 1), "max": round(max(pm), 1) if len(pm) else None},
                "rep_event_latency_ms": {"n": len(app.rep_latency_ms), "p50": round(pct(app.rep_latency_ms, 50), 1),
                                         "max": round(max(app.rep_latency_ms), 1) if app.rep_latency_ms else None},
+               "clip_wait_s": {"n": len(app.clip_waits), "p50": round(pct(app.clip_waits, 50), 2) if app.clip_waits else None,
+                               "max": round(max(app.clip_waits), 2) if app.clip_waits else None},
                "dropped_frames": getattr(src, "dropped", None),   # None = แหล่งภาพนี้ไม่นับ (เช่น พรีวิวของ Unity)
                "camera_outages": app.camera_outages,
                "reps": app.tracker.rep_count, "turn": app.turns.turn}

@@ -622,3 +622,10 @@ reviewer ตรวจซ้ำการแก้ของรอบ 6: ยืน�
 ## 2026-12-09 แก้ trainer_session ตามรีวิว beec6d5
 - th ที่ใช้อธิบายตรงกับที่ตัดสินจริง (th_for oblique: ข้อ 9 = 5 ซม.), หัวข้อ ok/unsure/wrong ตรงกับรายการ (ok=None/เชื่อถือต่ำ ไม่ขึ้น "ถูก"), export เลือกเซสชันล่าสุด-ครบสุดต่อชื่อ + --sessions, ข้ามคลิปที่วิดีโอเสีย <80%, [ไม่นับ] ตอนบันทึก, สรุป/รหัสออกตอนจบ, launcher pause เสมอ
 - --reps ไม่เกิน N, handler Ctrl+C/Break/ปิดหน้าต่าง, แผงข้างภาพสำหรับภาพแนวนอน, crf 26 + ด้านสั้น 480 (12 คลิปทดสอบ 1.79 MB), streaming writer, ชื่อไทยถามใน Python, โฟลเดอร์ซ้ำไม่ทับ, SKIP เมื่อไม่มีคลิป
+
+
+## 2026-12-09 ส่วน Unity (A1-A6)
+- A1 คลิปครอบทั้งรอบ (`rep_span`, `plan_window`) ข้อความอยู่ในแถบแยกไม่ทับตัวคน; A3 `clip_ready` schema + ปิดโปรแกรมระหว่างสร้างคลิปจบ <= 2.5 วิ ไม่มี `.part` ค้าง (`--quit-wait-s`, default 2 วิเมื่อมี `--cmd-port`)
+- A4 `timing.jsonl` + `wait_s` + `clip_wait_s`; `unity_rehearsal.py` ซ้อมวงจร rep->clip_ready กับคลิปจริงไม่ใช้กล้อง (วัด ~2.6-3.5 วิ/รอบที่ผิด; หมุน 90/180/270 และ set_rotate กลางเซสชันได้ MP4 ตั้งตรง)
+- A6 `unmeasured_penalized_ids` ใน `rep`; A5 อัปเดต NOTES_FOR_UNITY.md (ตรวจกับ origin/game 68464b9: U2-U6,U9-U11 แก้แล้ว, คง U1/U7/U8, เพิ่ม N1-N5) + PROTOCOL.md
+- ยังไม่ได้ทำ: วัดภาพ mirror/`--flip-source` จากกล้องจริง, ทดสอบกับ Unity จริง/กล้องสด, วัด latency ปลายทาง
