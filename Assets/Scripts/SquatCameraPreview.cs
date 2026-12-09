@@ -21,15 +21,16 @@ public sealed class SquatCameraPreview : MonoBehaviour
     private TMP_Text label;
     private Texture2D texture;
     private CancellationTokenSource cancellation;
+    private bool hasFrame;
     public event Action<Texture2D, int> FrameReady;
     public event Action PreviewInterrupted;
 
-    public static SquatCameraPreview Create(Transform resultPanel, TMP_FontAsset font)
+    public static SquatCameraPreview CreateFrameSource(Transform parent)
     {
-        SquatCameraPreview preview = Create(resultPanel.parent, font, new Vector2(0.5f, 1),
-            new Vector2(0, -12), new Vector2(304, 192));
-        preview.transform.SetSiblingIndex(resultPanel.GetSiblingIndex());
-        return preview;
+        var source = new GameObject("Battle camera frames");
+        source.SetActive(false);
+        source.transform.SetParent(parent, false);
+        return source.AddComponent<SquatCameraPreview>();
     }
 
     public static SquatCameraPreview Create(Transform parent, TMP_FontAsset font,
@@ -85,7 +86,8 @@ public sealed class SquatCameraPreview : MonoBehaviour
     private void OnEnable()
     {
         cancellation = new CancellationTokenSource();
-        label.text = "Waiting for camera";
+        if (label != null)
+            label.text = "Waiting for camera";
         StartCoroutine(ReadFrames(cancellation.Token));
     }
 
@@ -95,8 +97,12 @@ public sealed class SquatCameraPreview : MonoBehaviour
         cancellation.Cancel();
         cancellation.Dispose();
         cancellation = null;
-        image.enabled = false;
-        image.texture = null;
+        hasFrame = false;
+        if (image != null)
+        {
+            image.enabled = false;
+            image.texture = null;
+        }
         if (texture != null)
             Destroy(texture);
         texture = null;
@@ -119,24 +125,32 @@ public sealed class SquatCameraPreview : MonoBehaviour
                 if (texture.LoadImage(frame))
                 {
                     int rotation = SquatCameraOrientation.QuarterTurns;
-                    image.rectTransform.localEulerAngles = new Vector3(0f, 0f, -90f * rotation);
-                    image.rectTransform.sizeDelta = SquatCameraOrientation.FitFrame(
-                        viewport.rect.size, texture.width, texture.height, rotation);
-                    image.texture = texture;
-                    if (!image.enabled)
+                    if (image != null)
+                    {
+                        image.rectTransform.localEulerAngles = new Vector3(0f, 0f, -90f * rotation);
+                        image.rectTransform.sizeDelta = SquatCameraOrientation.FitFrame(
+                            viewport.rect.size, texture.width, texture.height, rotation);
+                        image.texture = texture;
+                        image.enabled = true;
+                        label.text = "Live camera";
+                    }
+                    if (!hasFrame)
                         Debug.Log($"Squat camera preview connected ({texture.width} × {texture.height}).");
-                    image.enabled = true;
-                    label.text = "Live camera";
+                    hasFrame = true;
                     FrameReady?.Invoke(texture, rotation);
                     yield return frameDelay;
                     continue;
                 }
             }
 
-            label.text = "Waiting for camera";
-            if (image.enabled)
+            if (image != null)
+            {
+                label.text = "Waiting for camera";
+                image.enabled = false;
+            }
+            if (hasFrame)
                 PreviewInterrupted?.Invoke();
-            image.enabled = false;
+            hasFrame = false;
             yield return reconnectDelay;
         }
     }

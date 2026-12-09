@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -26,17 +27,21 @@ public sealed class SquatUdpReceiver : MonoBehaviour
         public string clip_status;
         public string clip;
         public string path;
+        public string status;
         public string step_status;
+        public SquatPracticeReceiver.Annotation[] annotations;
     }
 
     private BattleController battle;
     private UdpClient listener;
     private IPEndPoint sender = new IPEndPoint(IPAddress.Any, 0);
     private IPEndPoint detectorSender;
+    private readonly Dictionary<int, PoseEvent> earlyClips = new Dictionary<int, PoseEvent>();
     private int lastRepId;
     private bool calibrated;
     private bool calibrationStarted;
     private bool waitingForCalibrationResponse;
+    private bool repStartedBeforeReady;
     private float retryCalibrationAt;
 
     private void OnEnable()
@@ -74,9 +79,6 @@ public sealed class SquatUdpReceiver : MonoBehaviour
         {
             for (int i = 0; i < MaxPacketsPerFrame && listener.Available > 0; i++)
             {
-                if (!battle.IsWaitingForSquat && !battle.IsSetComplete)
-                    return;
-
                 byte[] packet = listener.Receive(ref sender);
                 HandlePacket(Encoding.UTF8.GetString(packet));
             }
@@ -90,10 +92,12 @@ public sealed class SquatUdpReceiver : MonoBehaviour
 
     public void BeginCalibration()
     {
+        repStartedBeforeReady = false;
+        earlyClips.Clear();
         calibrated = false;
         calibrationStarted = false;
         waitingForCalibrationResponse = true;
-        battle.SetCameraReady(false, "รอ MediaPipe\nเปิด Start-LiveCamera เพื่อเริ่มคาลิเบรต");
+        battle.SetCameraReady(false, "รอกล้อง · กดเปิดกล้องเพื่อเริ่มคาลิเบรต");
         DiscardPendingResults();
         RequestCalibration();
     }
@@ -138,6 +142,8 @@ public sealed class SquatUdpReceiver : MonoBehaviour
 
                 detectorSender = new IPEndPoint(sender.Address, sender.Port);
                 lastRepId = 0;
+                earlyClips.Clear();
+                repStartedBeforeReady = false;
                 calibrated = false;
                 calibrationStarted = false;
                 waitingForCalibrationResponse = true;
@@ -148,6 +154,9 @@ public sealed class SquatUdpReceiver : MonoBehaviour
             {
                 case "pointer":
                     battle.ReceiveHandPointer(result.active, result.x, result.y);
+                    break;
+                case "rep_start":
+                    repStartedBeforeReady = !battle.IsWaitingForCameraSquat;
                     break;
                 case "rep":
                     if (!string.IsNullOrEmpty(result.step_status) || result.rep_id <= 0 ||
@@ -160,13 +169,25 @@ public sealed class SquatUdpReceiver : MonoBehaviour
                     if (result.correct == requiredFieldCheck.correct)
                     {
                         lastRepId = result.rep_id;
-                        if (battle.IsWaitingForCameraSquat)
+                        if (battle.IsWaitingForCameraSquat && !repStartedBeforeReady)
+                        {
                             battle.SubmitSquat(result.correct, result.rep_id,
-                                result.clip_status == "pending" ? result.clip : null);
+                                result.clip_status == "pending" ? result.clip : null, result.annotations);
+                            if (earlyClips.TryGetValue(result.rep_id, out PoseEvent earlyClip))
+                                battle.OnSquatClipReady(earlyClip.rep_id, earlyClip.path, earlyClip.status == "failed");
+                        }
+                        earlyClips.Remove(result.rep_id);
+                        repStartedBeforeReady = false;
                     }
                     break;
                 case "clip_ready":
-                    battle.OnSquatClipReady(result.rep_id, result.path);
+                    if (result.rep_id > lastRepId)
+                    {
+                        if (earlyClips.Count < MaxPacketsPerFrame)
+                            earlyClips[result.rep_id] = result;
+                    }
+                    else
+                        battle.OnSquatClipReady(result.rep_id, result.path, result.status == "failed");
                     break;
                 case "tracking_lost":
                     battle.SetCameraReady(false, "ถอยให้กล้องเห็นทั้งตัว");
@@ -193,10 +214,9 @@ public sealed class SquatUdpReceiver : MonoBehaviour
                     battle.SetCameraReady(true, null);
                     break;
                 case "rep_rejected":
-                    if (battle.IsWaitingForCameraSquat)
-                        battle.ShowTrackingStatus(string.IsNullOrWhiteSpace(result.message)
-                            ? "ลองสควอทอีกครั้ง"
-                            : result.message);
+                    if (battle.IsWaitingForCameraSquat && !repStartedBeforeReady)
+                        battle.ShowRejectedSquat(result.message);
+                    repStartedBeforeReady = false;
                     break;
             }
         }
@@ -220,7 +240,7 @@ public sealed class SquatUdpReceiver : MonoBehaviour
                 calibrated = false;
                 calibrationStarted = true;
                 waitingForCalibrationResponse = false;
-                battle.SetCameraReady(false, "คาลิเบรต 0%\nยืนตรงและอยู่นิ่ง ๆ");
+                battle.SetCameraReady(false, "คาลิเบรต 0%\nยืนตรง กางเท้าประมาณสะโพก แล้วอยู่นิ่ง ๆ");
                 break;
             case "PAUSED":
                 battle.SetCameraReady(false, "พักการตรวจท่า\nกางแขนเป็นตัว T เพื่อเล่นต่อ");

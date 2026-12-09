@@ -46,6 +46,8 @@ public static class SquatCameraOrientation
             PlayerPrefs.SetInt(RotationSetting, (QuarterTurns + 1) & 3);
             PlayerPrefs.Save();
             text.text = $"Rotate {QuarterTurns * 90}°";
+            if (SquatCameraControl.ExternalMenuActive)
+                SquatPracticeReceiver.SendCommand($"{{\"cmd\":\"set_rotate\",\"deg\":{QuarterTurns * 90}}}");
         });
     }
 }
