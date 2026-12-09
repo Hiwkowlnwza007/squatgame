@@ -905,7 +905,7 @@ setTimeout(function(){
     # export โดยไม่มีเซสชันจริง (ไม่ใส่ --include-practice) -> ข้อความไทย ไม่พัง
     rc_n, o_n, e_n = run_cli(["export", "--study-dir", str(st_i), "--out", str(tmp / "out_none")])
     check("export ไม่ระบุเซสชันและมีแต่เซสชันซ้อม -> exit 2 + ข้อความไทย (ไม่รวม _practice)", rc_n == 2 and "ไม่พบเซสชัน" in e_n, e_n[-120:])
-    for nm_, must in (("trainer_export.cmd", ("export --all", "pause")), ("trainer_record.cmd", ("--reps 10", "record"))):
+    for nm_, must in (("trainer_export.cmd", ("export %*", "pause")), ("trainer_record.cmd", ("--reps 10", "record"))):
         t_ = (HERE / nm_).read_text(encoding="utf-8")
         check(f"{nm_}: ใช้ .venv + {must[0]}", ".venv" in t_ and all(m_ in t_ for m_ in must) and all(ord(ch_) < 128 for ch_ in t_))
     # ภาพตัวอย่างให้ตรวจด้วยตา (ไม่ใช่เงื่อนไขผ่าน/ไม่ผ่าน)
@@ -953,10 +953,38 @@ setTimeout(function(){
     check("สีแถบหัวข้อต่างกัน 3 ระดับ (เขียว/เหลือง/แดง) ทั้ง ok / unsure / wrong", len(set(cols.values())) == 3 and cols["ok"] == ts.LEVEL_COLOR["ok"] and cols["wrong"] == ts.LEVEL_COLOR["wrong"] and cols["unsure"] == ts.LEVEL_COLOR["unsure"], cols)
     # ---- 11) ข้อ 5 ----
     e5 = ts.rep_explanation({"correct": False, "annotations": [{"check_id": 5, "name": "เข่า", "what_wrong": "เข่าหุบเข้าด้านใน", "detail": "", "how_to_fix": "ดันเข่าออก"}],
-                             "checks": [mk(5, False, val=0.2, iss=["เข่าหุบเข้าด้านใน"]), mk(9, True, val=0.0), mk(11, True, val=0.9)]}, TH_J)
+                             "aux": {"knee_ratio_drop": 0.20, "knee_in_m": 0.02},
+                             "checks": [mk(5, False, val=0.31, iss=["เข่าหุบเข้าด้านใน"]), mk(9, True, val=0.0), mk(11, True, val=0.9)]}, TH_J)
     t5 = " | ".join(t for _k, t in e5["trainer"])
-    check("ข้อ 5 เขียนว่า 'เข่า (หุบเข้าด้านใน)' + แสดงค่าที่วัด (แคบลงสูงสุด 20% ยอมรับไม่เกินค่าใน th_for) ไม่ใช่ 'เข่าด้านหน้า'",
-          "ข้อ 5 เข่า (หุบเข้าด้านใน): ไม่ผ่าน" in t5 and "แคบลงสูงสุด 20%" in t5 and f"ยอมรับไม่เกิน {TH_J['knee_ratio_drop'] * 100:.0f}%" in t5 and "เข่าด้านหน้า" not in t5, t5)
+    check("ข้อ 5: ใช้ค่าที่ต่อเนื่องพอ (aux) ไม่ใช่ value ดิบ (31%) + ระบุ 'เกินเกณฑ์' ตรงกับ 'ไม่ผ่าน' และชื่อ 'เข่า (หุบเข้าด้านใน)'",
+          "ข้อ 5 เข่า (หุบเข้าด้านใน): ไม่ผ่าน" in t5 and "ต่อเนื่องสูงสุด 20.0%" in t5 and "เกินเกณฑ์" in t5 and "31" not in t5 and "เข่าด้านหน้า" not in t5, t5)
+    base5 = {"correct": True, "annotations": [], "checks": [mk(5, True, val=0.18), mk(9, True, val=0.0), mk(11, True, val=0.9)]}
+    for nm_, aux_ in (("ค่าดิบเกินแต่ไม่ต่อเนื่อง (aux=None)", {"knee_ratio_drop": None, "knee_in_m": None}), ("ผ่าน aux ต่ำกว่าเกณฑ์", {"knee_ratio_drop": 0.06, "knee_in_m": 0.03})):
+        e_ = ts.rep_explanation(dict(base5, aux=aux_), TH_J)
+        tt = " | ".join(t for _k, t in e_["trainer"] if t.startswith("ข้อ 5") or t.startswith("วัดได้ เข่า"))
+        check(f"ข้อ 5 ผ่าน ({nm_}): ไม่มี 'ไม่ผ่าน'/'เกินเกณฑ์'/ค่าดิบ 18% ในข้อความ", "ไม่ผ่าน" not in tt and "เกินเกณฑ์" not in tt and "18" not in tt and "ข้อ 5 เข่า (หุบเข้าด้านใน): ผ่าน" in tt, tt)
+    e_ki = ts.rep_explanation({"correct": False, "annotations": [], "aux": {"knee_ratio_drop": None, "knee_in_m": 0.2},
+                               "checks": [mk(5, False, val=0.0, iss=["เข่าซ้ายหุบเข้าด้านใน"]), mk(9, True, val=0.0), mk(11, True, val=0.9)]}, TH_J)
+    tki = " | ".join(t for _k, t in e_ki["trainer"])
+    check("ข้อ 5 ผิดเพราะ knee_in อย่างเดียว: บอกว่าเข่าเคลื่อนเข้าด้านในเกินเกณฑ์ ไม่ขัดกับ 'ไม่ผ่าน'", "ไม่ผ่าน — เข่าซ้ายหุบเข้าด้านใน" in tki and "เคลื่อนเข้าด้านในต่อเนื่องสูงสุด 20.0 ซม." in tki and "เกินเกณฑ์" in tki, tki)
+    e_edge = ts.rep_explanation({"correct": False, "annotations": [], "checks": [mk(5, True), mk(9, False, val=0.054, iss=["ย่อไม่ลึกพอ"]), mk(11, False, val=1.252, iss=["เท้ากว้าง"])]}, TH_J)
+    te = " | ".join(t for _k, t in e_edge["trainer"])
+    check("ค่าใกล้ขอบเกณฑ์ไม่ปัดจนอ่านเหมือนขัดกัน: 5.4 ซม. และ 1.252 (ไม่ใช่ '5 ซม.' / '1.25')", "สูงกว่าเข่า 5.4 ซม." in te and "1.252 เท่า" in te, te)
+    # สแกนข้อความข้อ 5 เทียบ ok/aux กับเซสชันจริงจากคลิป (ทุกครั้งที่มี)
+    n5 = bad5 = 0
+    for rs_ in res_i.values():
+        for rp_ in rs_["reps"]:
+            c5_ = {c["id"]: c for c in rp_["checks"]}.get(5)
+            if not c5_ or c5_["ok"] is None:
+                continue
+            ex_ = ts.rep_explanation(rp_, TH_J)
+            ls_ = [t for _k, t in ex_["trainer"]]
+            inf_ = " ".join(t for t in ls_ if t.startswith("วัดได้ เข่า"))
+            fail_ = any(t.startswith("ข้อ 5") and "ไม่ผ่าน" in t for t in ls_)
+            n5 += 1
+            if (c5_["ok"] is True and (fail_ or "เกินเกณฑ์" in inf_)) or (c5_["ok"] is False and c5_["confidence"] != "low" and (not fail_ or "เกินเกณฑ์" not in inf_)):
+                bad5 += 1
+    check(f"ข้อ 5: ข้อความตรงกับ ok/aux ทุกครั้งในเซสชันจริงของเทสต์ ({n5} ครั้ง ขัดกัน {bad5})", n5 > 0 and bad5 == 0)
     # ---- 2) record: สรุปใหญ่ + รหัสออก ----
     rcA, oA, eA = run_cli(["record", "--name", "ครบ", "--source", REPLAY_CLIP, "--headless", "--auto-baseline", "--reps", "2", "--out-dir", str(tmp / "jr")])
     check("record --reps 2 ครบ: rc 0 + บรรทัดสรุป 'ครบ 2/2 ครั้ง' + 'trainer_export.cmd' และบันทึกครบ 2 ครั้งพอดี (ไม่ได้ 3)",
@@ -966,7 +994,7 @@ setTimeout(function(){
     check("record ได้น้อยกว่า --reps: rc != 0 + 'ได้ N/50 ครั้ง — ไม่ครบ บันทึกใหม่'", rcB != 0 and re.search(r"ได้ \d+/50 ครั้ง — ไม่ครบ บันทึกใหม่", oB), oB[-300:])
     rcC, oC, eC = run_cli(["record", "--name", "ศูนย์", "--source", SHORT_CLIP, "--headless", "--auto-baseline", "--reps", "10", "--max-seconds", "0.5", "--out-dir", str(tmp / "jr")])
     check("record ได้ 0 ครั้ง: rc != 0 + บอกสาเหตุที่น่าจะเป็น (เท้ากว้าง/ไม่เห็นตัวครบ/ไม่นิ่ง) และทำอะไรต่อ",
-          rcC != 0 and "ไม่มีข้อมูลที่ใช้ได้" in oC and "สาเหตุที่น่าจะเป็น" in oC and "ทำอะไรต่อ" in oC, oC[-300:])
+          rcC != 0 and "ไม่มีข้อมูลที่ใช้ได้" in oC and "ทำอะไรต่อ" in oC and "Calibrate ผ่านแล้ว แต่ไม่พบการย่อที่นับได้" in oC and "Calibrate ไม่ผ่าน" not in oC, oC[-300:])
     cmd_lines = (HERE / "trainer_record.cmd").read_text(encoding="ascii").splitlines()
     last_if = max(i for i, l_ in enumerate(cmd_lines) if l_.strip().startswith(")"))
     check("trainer_record.cmd: 'pause' ทุกกรณีหลังจบ (ไม่ใช่เฉพาะ error) และไม่ถามชื่อด้วย set /p (ให้ Python ถามชื่อไทย)",
@@ -981,8 +1009,8 @@ setTimeout(function(){
         rec_n.on_event({"type": "rep_rejected", "reason": "interrupted", "message": "ครั้งนี้ถูกตัดกลางคัน"})
         FA.last_t = 8.0
         rec_n.on_event({"type": "tracking_lost", "t": 8.0})
-    check("rep_rejected / tracking_lost พิมพ์ '[ไม่นับ] <เหตุผลไทย>' และนับ n_uncounted=2 + แสดงในแถบสถานะ",
-          o_n.getvalue().count("[ไม่นับ]") == 2 and rec_n.n_uncounted == 2 and rec_n.notice and rec_n.notice[0].startswith("[ไม่นับ]"), o_n.getvalue())
+    check("rep_rejected พิมพ์ '[ไม่นับ] <เหตุผลไทย>' นับ n_uncounted=1; tracking_lost นับแยก n_lost=1 (ไม่ปนกับครั้งที่ถูกปฏิเสธ) + แสดงในแถบสถานะ",
+          o_n.getvalue().count("[ไม่นับ]") == 1 and "[ตรวจจับตัวไม่ได้]" in o_n.getvalue() and rec_n.n_uncounted == 1 and rec_n.n_lost == 1 and rec_n.notice, o_n.getvalue())
     rec_n.finish()
     check("บรรทัดสรุปตอนจบมี 'ไม่นับ N ครั้ง' และจำนวนที่ผู้ควบคุมกด Enter", "ไม่นับ" in oA and "ผู้ควบคุมกด Enter" in oA, oA[-200:])
     # ---- 7) --reps ไม่รับเกิน ----
@@ -1039,6 +1067,21 @@ setTimeout(function(){
           rcX == 0 and nplayers_dup == 2 and "ข้าม" in oX and "ชื่อผู้เล่นซ้ำ" in oX and "--sessions" in oX, (nplayers_dup, oX[-400:]))
     rcY, oY, eY = run_cli(["export", "--sessions", str(dup_study / ts.PRACTICE_SUBDIR / sess_dirs[0].name), "--study-dir", str(dup_study), "--out", str(tmp / "out_sel"), "--no-zip"])
     check("export --sessions <โฟลเดอร์>: ใช้เฉพาะที่ระบุ (1 คน)", rcY == 0 and len(list((tmp / "out_sel").glob("คนที่*"))) == 1, oY[-200:])
+    # B) ผ่าน launcher: ระบุ 2 เซสชัน (ชื่อซ้ำต่างตัวพิมพ์เล็กใหญ่ต้องตัดเหลืออันเดียวต่อคน) -> เลือกตามที่ระบุ ไม่ใช่ทั้งหมด
+    sel_study = tmp / "sel_study"
+    for nm_ in ("Mint_a", "mint_b", "Other_c", "Third_d"):
+        shutil.copytree(sess_dirs[0], sel_study / nm_)
+        rr_ = json.loads((sel_study / nm_ / ts.RESULTS_NAME).read_text(encoding="utf-8"))
+        rr_["player"] = nm_.split("_")[0]
+        rr_["created"] = f"2026-12-09T10:0{len(nm_) % 7}:00"
+        (sel_study / nm_ / ts.RESULTS_NAME).write_text(json.dumps(rr_), encoding="utf-8")
+    pl = subprocess.run(["cmd", "/c", str(HERE / "trainer_export.cmd"), "--sessions", "Mint_a", "mint_b", "Other_c", "--study-dir", str(sel_study), "--out", str(tmp / "out_l"), "--no-zip"],
+                        capture_output=True, stdin=subprocess.DEVNULL, timeout=300)
+    olt = pl.stdout.decode("utf-8", "replace")
+    check("trainer_export.cmd --sessions a b c: 'เซสชันที่เลือก (2)' (Mint/mint ซ้ำชื่อตัดเหลือ 1, ไม่เอา Third ที่ไม่ได้ระบุ ไม่ใช่ทั้งหมด)",
+          "เซสชันที่เลือก (2)" in olt and "Third" not in olt and len(list((tmp / "out_l").glob("คนที่*"))) == 2, olt[:500])
+    check("ข้อความเลขคนต่อเนื่อง (คนที่1, คนที่2) ไม่ข้ามเลข", sorted(d.name.split("_")[0] for d in (tmp / "out_l").glob("คนที่*")) == ["คนที่1", "คนที่2"])
+    check("export เตือนเมื่อผู้เล่นได้ไม่ครบ 10 ครั้ง + บอกว่าใช้เซสชันที่ได้มากสุดอันเดียว", "ไม่รวมหลายเซสชัน" in pl.stderr.decode("utf-8", "replace"), pl.stderr.decode("utf-8", "replace")[:300])
     check("_รายการ.json อยู่นอกโฟลเดอร์ที่ส่ง (ไม่ปนไปให้เทรนเนอร์)", not (out_i / "_รายการ.json").exists() and (Path(str(out_i) + "_รายการ.json")).is_file())
     # ---- 5) วิดีโอเสียบางส่วน ----
     cut_study = tmp / "cut_study"
@@ -1069,6 +1112,21 @@ setTimeout(function(){
     ts._write_mp4_stream(cut_d / ts.VIDEO_NAME, iter(frames_keep[:3]), vfps, (vw - vw % 2, vh - vh % 2))
     rcW, oW, eW = run_cli(["export", "--include-practice", "--all", "--study-dir", str(cut_study), "--out", str(tmp / "out_cut2"), "--no-zip"])
     check("วิดีโอเสียเกือบหมด: ไม่ทิ้งโฟลเดอร์ผู้เล่นว่าง และ export จบด้วยข้อความไทย (rc 2)", rcW == 2 and not (tmp / "out_cut2").exists(), (rcW, eW[-200:]))
+    # เลขคนไม่ข้ามเมื่อคนกลางวิดีโอเสียหมด
+    gap = tmp / "gap_study"
+    for k_, (nm_, srcd) in enumerate((("กข", sess_dirs[0]), ("กค", sess_dirs[0]), ("กง", sess_dirs[1]))):
+        dd = gap / ts.PRACTICE_SUBDIR / f"{nm_}_{k_}"
+        shutil.copytree(srcd, dd)
+        rr_ = json.loads((dd / ts.RESULTS_NAME).read_text(encoding="utf-8"))
+        rr_["player"], rr_["created"] = nm_, f"2026-12-09T10:0{k_}:00"
+        (dd / ts.RESULTS_NAME).write_text(json.dumps(rr_), encoding="utf-8")
+        if nm_ == "กค":
+            (dd / ts.VIDEO_NAME).unlink()
+            ts._write_mp4_stream(dd / ts.VIDEO_NAME, iter(frames_keep[:3]), vfps, (vw - vw % 2, vh - vh % 2))
+    rcG, oG, eG = run_cli(["export", "--include-practice", "--study-dir", str(gap), "--out", str(tmp / "out_gap"), "--no-zip"])
+    sg = (tmp / "out_gap" / "สรุปคำอธิบาย.txt").read_text(encoding="utf-8-sig") if (tmp / "out_gap" / "สรุปคำอธิบาย.txt").is_file() else ""
+    check("คนกลางวิดีโอเสียหมด: เลขคนต่อเนื่อง (คนที่1, คนที่2) ทั้งโฟลเดอร์และ สรุป.txt ไม่มี 'คนที่ 3' และบอกว่าคนที่ไม่มีคลิป",
+          rcG == 0 and sorted(d.name.split("_")[0] for d in (tmp / "out_gap").glob("คนที่*")) == ["คนที่1", "คนที่2"] and "คนที่ 3" not in sg and "ตัดคลิปไม่ได้เลย" in sg, (oG[-200:], eG[-200:]))
     # ---- 9 + 10) ภาพแนวนอน: แผงข้างภาพ ไม่ทับตัวคน, แนวตั้ง: แถบ <= 38%; ขนาดไฟล์ ----
     land = tmp / "land_study" / ts.PRACTICE_SUBDIR / "แนวนอน_20261209_000000"
     land.mkdir(parents=True)

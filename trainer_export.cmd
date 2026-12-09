@@ -8,7 +8,7 @@ if not exist "%PY%" (
   pause
   exit /b 1
 )
-"%PY%" trainer_session.py export --all %*
+"%PY%" trainer_session.py export %*
 set "RC=%ERRORLEVEL%"
 if not "%RC%"=="0" (
   echo.

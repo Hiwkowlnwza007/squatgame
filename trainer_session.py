@@ -248,7 +248,8 @@ class Recorder:
         self.max_reps = max(0, int(max_reps or 0))          # >0 = จบเซสชันเองเมื่อตรวจเจอครบกี่ครั้ง (ผู้เล่นละ 10 ครั้ง)
         self.close_requested = False                       # ปิดหน้าต่างคอนโซล/logoff: ให้ตัวตรวจจบเองแล้วบันทึกให้เรียบร้อย
         self.notice: tuple[str, float] | None = None       # (ข้อความ "[ไม่นับ] ...", เวลาที่หมดอายุ) แสดงในแถบสถานะ
-        self.n_uncounted = 0                               # รอบที่ไม่ถูกนับ (rep_rejected + ตรวจจับตัวไม่ได้กลางรอบ)
+        self.n_lost = 0                                    # ตรวจจับตัวไม่ได้ (นับแยกจากครั้งที่ถูกปฏิเสธ)
+        self.n_uncounted = 0                               # ครั้งที่ถูกปฏิเสธ (rep_rejected)
         self._last_reject_t = -1e9
         self.stop_at: float | None = None                  # เวลา (วินาทีของตัวตรวจ) ที่จะปิดเอง หลังครบจำนวนครั้ง
         self.show_result = show_result                     # False = ซ่อนผลโปรแกรมจากผู้เล่น (ผู้เล่นจะได้ไม่ปรับท่าตามคำติ — ข้อมูลเพี้ยน)
@@ -350,9 +351,11 @@ class Recorder:
             self._tell_uncounted(ev.get("message") or REJECT_REASON_TH.get(ev.get("reason"), "ท่าไม่เข้าเกณฑ์ที่นับ"))
         elif ty in ("tracking_lost", "camera_lost", "camera_back"):
             self.events.append({"type": ty, "t": ev.get("t")})
-            if ty == "tracking_lost" and (self.app is None or self.app.last_t - self._last_reject_t > 1.0):
-                self.n_uncounted += 1
-                self._tell_uncounted("ตรวจจับตัวไม่ได้ — ให้ผู้เล่นถอยให้เห็นทั้งตัว")
+            if ty == "tracking_lost":                          # แสดงให้เห็น แต่นับแยก (ไม่ใช่ครั้งที่ถูกปฏิเสธ)
+                self.n_lost += 1
+                print("  [ตรวจจับตัวไม่ได้] ให้ผู้เล่นถอยให้เห็นทั้งตัว", flush=True)
+                if self.app is not None:
+                    self.notice = ("[ตรวจจับตัวไม่ได้] ให้ผู้เล่นถอยให้เห็นทั้งตัว", self.app.last_t + 5.0)
 
     def _tell_uncounted(self, why: str) -> None:
         """ผู้ควบคุมต้องรู้ทันทีว่าครั้งไหนไม่ถูกนับ (ทั้งคอนโซลและแถบสถานะ ~5 วินาที)"""
@@ -373,7 +376,7 @@ class Recorder:
                "correct": ev.get("correct"), "penalty_ids": ev.get("penalty_ids", []),
                "quality": ev.get("quality"), "damage": ev.get("damage"),
                "checks": ev.get("checks", []), "annotations": ev.get("annotations", []),
-               "latency_ms": ev.get("latency_ms")}
+               "aux": ev.get("aux"), "latency_ms": ev.get("latency_ms")}
         self.reps.append(rec)
         verdict = "ถูก" if rec["correct"] else "โปรแกรมหักโทษข้อ " + ",".join(map(str, rec["penalty_ids"]))
         print(f"  [ครั้งที่ {rec['rep_id']}] บันทึกแล้ว ({verdict})", flush=True)
@@ -606,7 +609,7 @@ def cmd_record(a) -> int:
         restore()
     r = rec.build(True)
     n = len(rec.reps)
-    print(f"\nจบเซสชัน: โปรแกรมนับได้ {n} ครั้ง, ไม่นับ {rec.n_uncounted} ครั้ง, ผู้ควบคุมกด Enter {len(rec.presses)} ครั้ง, "
+    print(f"\nจบเซสชัน: โปรแกรมนับได้ {n} ครั้ง, ไม่นับ (ถูกปฏิเสธ) {rec.n_uncounted} ครั้ง, ตรวจจับตัวไม่ได้ {rec.n_lost} ครั้ง, ผู้ควบคุมกด Enter {len(rec.presses)} ครั้ง, "
           f"วิดีโอ {r['video']['duration_s']} วินาที  -> {folder}", flush=True)
     if len(rec.presses) > n:
         print(f"คำเตือน: ผู้ควบคุมกด Enter {len(rec.presses)} ครั้ง แต่โปรแกรมนับได้ {n} — อาจมี {len(rec.presses) - n} ครั้งที่ไม่ถูกนับ (ดูบรรทัด [ไม่นับ] ด้านบน)", file=sys.stderr)
@@ -615,17 +618,22 @@ def cmd_record(a) -> int:
     calib_ok = rec.calib["calibrated"] or bool(a.auto_baseline)
     if not calib_ok:
         why = " (ค้างที่ด่านระยะเท้า: ยืนกว้าง/ชิดเกินไป)" if rec.calib["stance_blocked"] else ""
-        print(f"คำเตือน: ไม่เคย Calibrate สำเร็จ{why} — จะไม่มีข้อมูลรายครั้ง", file=sys.stderr)
+        if not calib_ok:
+            print(f"คำเตือน: ไม่เคย Calibrate สำเร็จ{why} — จะไม่มีข้อมูลรายครั้ง", file=sys.stderr)
     if r["video"]["error"]:
         print(f"คำเตือนวิดีโอ: {r['video']['error']}", file=sys.stderr)
     bar = "=" * 64
     if not calib_ok or (n == 0 and (rec.max_reps or live)):
         print(f"\n{bar}\n  ได้ {n}/{rec.max_reps or '?'} ครั้ง — ไม่มีข้อมูลที่ใช้ได้ บันทึกใหม่\n{bar}")
-        print("  สาเหตุที่น่าจะเป็น: ยืนเท้ากว้างเกินช่วงสะโพก/ชิดเกิน (Calibrate ไม่ผ่าน), กล้องไม่เห็นตัวครบตั้งแต่หัวถึงเท้า, หรือผู้เล่นไม่นิ่งตอน Calibrate")
-        print("  ทำอะไรต่อ: ให้ผู้เล่นถอยให้เห็นทั้งตัว ยืนท่าเตรียมสควอช (เท้าห่างประมาณช่วงสะโพก) นิ่ง ~1 วินาที แล้วรัน trainer_record.cmd ใหม่ (ชื่อเดิมได้)", flush=True)
+        if calib_ok:
+            print("  Calibrate ผ่านแล้ว แต่ไม่พบการย่อที่นับได้ — ให้ผู้เล่นย่อให้ลึกขึ้น และอยู่ในกรอบกล้องให้เห็นทั้งตัว (ดูบรรทัด [ไม่นับ] ด้านบนว่าถูกตัดเพราะอะไร)")
+            print("  ทำอะไรต่อ: แก้ตามนั้นแล้วรัน trainer_record.cmd ใหม่ (ชื่อเดิมได้)", flush=True)
+        else:
+            print("  สาเหตุที่น่าจะเป็น: ยืนเท้ากว้างเกินช่วงสะโพก/ชิดเกิน (Calibrate ไม่ผ่าน), กล้องไม่เห็นตัวครบตั้งแต่หัวถึงเท้า, หรือผู้เล่นไม่นิ่งตอน Calibrate")
+            print("  ทำอะไรต่อ: ให้ผู้เล่นถอยให้เห็นทั้งตัว ยืนท่าเตรียมสควอช (เท้าห่างประมาณช่วงสะโพก) นิ่ง ~1 วินาที แล้วรัน trainer_record.cmd ใหม่ (ชื่อเดิมได้)", flush=True)
         return rc or 3
     if rec.max_reps and n < rec.max_reps:
-        print(f"\n{bar}\n  ได้ {n}/{rec.max_reps} ครั้ง — ไม่ครบ บันทึกใหม่ (หรือบันทึกเพิ่มด้วยชื่อเดิม: export จะเลือกเซสชันที่ได้ครั้งมากสุด)\n{bar}", flush=True)
+        print(f"\n{bar}\n  ได้ {n}/{rec.max_reps} ครั้ง — ไม่ครบ บันทึกใหม่ (ถ้าใช้ชื่อเดิม export จะเลือกเซสชันที่ได้ครั้งมากสุดเพียงอันเดียว ไม่รวมหลายเซสชัน)\n{bar}", flush=True)
         return rc or 3
     if rec.max_reps:
         print(f"\n{bar}\n  ครบ {n}/{rec.max_reps} ครั้ง - ไปขั้นต่อไป: ผู้เล่นคนถัดไป หรือดับเบิลคลิก trainer_export.cmd\n{bar}", flush=True)
@@ -696,6 +704,10 @@ def find_sessions(paths: list[str], use_all: bool, study_dir: str, include_pract
                 out = [p for p in out if not _is_practice(p)]
     for p in paths:
         pp = Path(p)
+        for cand in (pp, Path(study_dir) / p, Path(study_dir) / PRACTICE_SUBDIR / p):      # ชื่อโฟลเดอร์เปล่าๆ ก็ได้ (หาใน trainer_study\ ให้)
+            if (cand / RESULTS_NAME).is_file():
+                pp = cand
+                break
         if (pp / RESULTS_NAME).is_file():
             out.append(pp)
         else:
@@ -786,15 +798,30 @@ def rep_explanation(rep: dict, th: dict | None = None, pen_ids=JUDGED) -> dict:
             unsure_names.append(nm)
             trainer.append(("unmeasured", f"{nm}: โปรแกรมวัดไม่ได้ในครั้งนี้ — ไม่ตัดสินว่าผิด"))
         v = c.get("value")
+        if cid == 5:
+            # ข้อ 5 ตัดสินจากค่าที่ "ต่อเนื่องพอ" (aux) เท่านั้น — value ดิบของข้อ = ยอดก่อนกรองรบกวน (เคยขัดกับคำตัดสิน ~9% ของครั้ง)
+            aux = rep.get("aux") or {}
+            if "knee_ratio_drop" not in aux and "knee_in_m" not in aux:
+                continue
+            kr, ki = aux.get("knee_ratio_drop"), aux.get("knee_in_m")
+            thr_r, thr_i = th.get("knee_ratio_drop"), th.get("knee_in_m")
+            parts = []
+            if isinstance(kr, (int, float)) and kr > 0:
+                over = isinstance(thr_r, (int, float)) and kr > thr_r
+                parts.append(f"ระยะห่างเข่าแคบลงต่อเนื่องสูงสุด {kr * 100:.1f}% ของระยะห่างข้อเท้า"
+                             + (f" (เกณฑ์ไม่เกิน {thr_r * 100:.0f}%{' — เกินเกณฑ์' if over else ''})" if isinstance(thr_r, (int, float)) else ""))
+            else:
+                parts.append("ระยะห่างเข่าไม่แคบลงอย่างต่อเนื่อง")
+            if isinstance(ki, (int, float)) and ki > 0:
+                over = isinstance(thr_i, (int, float)) and ki > thr_i
+                parts.append(f"เข่าเคลื่อนเข้าด้านในต่อเนื่องสูงสุด {ki * 100:.1f} ซม."
+                             + (f" (เกณฑ์ไม่เกิน {thr_i * 100:.0f} ซม.{' — เกินเกณฑ์' if over else ''})" if isinstance(thr_i, (int, float)) else ""))
+            trainer.append(("info", "วัดได้ เข่า: " + "; ".join(parts)))
+            continue
         if not isinstance(v, (int, float)):
             continue
-        if cid == 5:
-            thr = th.get("knee_ratio_drop")
-            rule = f" (ยอมรับไม่เกิน {thr * 100:.0f}%)" if isinstance(thr, (int, float)) else ""
-            trainer.append(("info", "วัดได้ เข่า: " + (f"ระยะห่างเข่าแคบลงสูงสุด {v * 100:.0f}% ของระยะห่างข้อเท้า เทียบท่ายืน{rule}" if v > 0
-                                                       else "เข่าไม่แคบลงจากท่ายืน")))
-        elif cid == 9:
-            pos = f"สะโพกสูงกว่าเข่า {v * 100:.0f} ซม." if v >= 0 else f"สะโพกต่ำกว่าเข่า {-v * 100:.0f} ซม."
+        if cid == 9:
+            pos = f"สะโพกสูงกว่าเข่า {v * 100:.1f} ซม." if v >= 0 else f"สะโพกต่ำกว่าเข่า {-v * 100:.1f} ซม."
             la, lb = th.get("depth_hip_above_knee_m"), th.get("depth_too_deep_m")
             rule = (f" (ยอมรับ: สูงกว่าเข่าไม่เกิน {la * 100:.0f} ซม. / ต่ำกว่าเข่าไม่เกิน {lb * 100:.0f} ซม.)"
                     if isinstance(la, (int, float)) and isinstance(lb, (int, float)) else "")
@@ -802,7 +829,7 @@ def rep_explanation(rep: dict, th: dict | None = None, pen_ids=JUDGED) -> dict:
         elif cid == 11:
             lo, hi = th.get("stance_ratio_min"), th.get("stance_ratio_max")
             rule = f" (ยอมรับ {lo:.2f}-{hi:.2f})" if isinstance(lo, (int, float)) and isinstance(hi, (int, float)) else ""
-            trainer.append(("info", f"วัดได้ ระยะเท้า: ข้อเท้าห่างกัน {v:.2f} เท่าของความกว้างไหล่{rule}"))
+            trainer.append(("info", f"วัดได้ ระยะเท้า: ข้อเท้าห่างกัน {v:.3f} เท่าของความกว้างไหล่{rule}"))
     paper, paper_wrong, paper_unsure = [], [], []
     for cid in sorted(chk):
         if cid in pen_ids:
@@ -1008,6 +1035,7 @@ def _folder_size_mb(path: Path) -> float:
     return sum(f.stat().st_size for f in path.rglob("*") if f.is_file()) / 1e6
 
 
+EXPECTED_REPS = 10                                              # จำนวนครั้งต่อผู้เล่นตามแผน (เตือนเมื่อน้อยกว่า)
 EXPORT_README = """สำหรับเทรนเนอร์ — ขอบคุณที่ช่วยดูครับ/ค่ะ
 
 ในโฟลเดอร์นี้มี:
@@ -1015,7 +1043,7 @@ EXPORT_README = """สำหรับเทรนเนอร์ — ขอบ�
   - "สรุปคำอธิบาย.txt" = รายการทุกคลิป พร้อมสิ่งที่โปรแกรมบอก และช่องให้เขียนความเห็น
 
 วิธีดู (ประมาณ 15-20 นาที):
-  1) เปิดคลิปทีละอัน (เล่นได้ทั้งคอมและมือถือ) ใต้ภาพมีข้อความของโปรแกรม 2 ส่วน
+  1) เปิดคลิปทีละอัน (เล่นได้ทั้งคอมและมือถือ) ข้อความของโปรแกรม 2 ส่วนอยู่ใต้ภาพ (คลิปแนวตั้ง) หรือแผงด้านขวาของภาพ (คลิปแนวนอน)
        ส่วนแรก = ผลตามเกณฑ์ของท่านที่ใช้ตัดสินในเกม (เข่า / ความลึก / ระยะเท้า): ถูก/ผิด ผิดตรงไหน วัดได้เท่าไร
        ส่วนที่สอง = ข้อสังเกตจากเกณฑ์ใน paper (Myer et al.) ที่โปรแกรมวัดไว้เป็นข้อมูลประกอบ ไม่หักคะแนนในเกม
        ช่วยบอกว่าส่วนที่สองจริงไหม เผื่อเราจะนำมาใช้ตัดสินในเกมด้วย (รายละเอียดเต็มอยู่ใน สรุปคำอธิบาย.txt)
@@ -1037,19 +1065,15 @@ EXPORT_README = """สำหรับเทรนเนอร์ — ขอบ�
 
 def cmd_export(a) -> int:
     explicit = list(a.sessions or []) + list(getattr(a, "sessions_opt", None) or [])
-    folders = find_sessions(explicit, a.all or not explicit, a.study_dir, getattr(a, "include_practice", False))
+    folders = find_sessions(explicit, False if explicit else True, a.study_dir, getattr(a, "include_practice", False))   # ระบุเซสชันเอง -> ไม่สน --all
     sessions = [load_session(f) for f in folders]
-    if explicit:                                              # ระบุเซสชันเอง: ใช้ตามนั้นทั้งหมด (ไม่ตัดอันซ้ำ) เรียงตามเวลาที่บันทึก
-        chosen, skipped = [x for x in sorted(sessions, key=lambda x: (x.get("created") or "", x["_key"])) if session_video_file(x["_folder"]) and x["reps"]], []
-        skipped = [(x, "ไม่มีวิดีโอ/ไม่มีครั้งที่ตรวจเจอ") for x in sessions if x not in chosen]
-    else:
-        chosen, skipped = select_export_sessions(sessions)
+    chosen, skipped = select_export_sessions(sessions)       # ระบุเองหรือไม่ก็ตัดชื่อซ้ำ (ไม่สนตัวพิมพ์) เหมือนกัน: 1 เซสชันที่ได้ครั้งมากสุดต่อผู้เล่น
     print(f"เซสชันที่เลือก ({len(chosen)}):")
     for i, s_ in enumerate(chosen, 1):
         print(f"  คนที่{i}: {s_.get('player')}  [{s_['_key']}]  {len(s_['reps'])} ครั้ง")
     for s_, why in skipped:
         print(f"  ข้าม {s_['_key']}: {why}")
-    if len(chosen) and skipped and not explicit:
+    if len(chosen) and skipped:
         print("  (ไม่ใช่ตามนี้? ใส่ --sessions <โฟลเดอร์เซสชัน...> เพื่อเลือกเอง หรือย้าย/ลบเซสชันที่ไม่ใช้ออกจาก trainer_study\\)")
     if not chosen:
         print("ผิดพลาด: ไม่มีเซสชันที่ใช้ได้ (ต้องมี video.mp4 และอย่างน้อย 1 ครั้งที่ตรวจเจอ)", file=sys.stderr)
@@ -1069,13 +1093,14 @@ def cmd_export(a) -> int:
         dur = vinfo.get("duration_s") or 0
         spans = _rep_spans(s_, dur)
         by_id = {r["rep_id"]: r for r in s_["reps"]}
-        n_players += 1
+        no = n_players + 1                                     # เลขคนจริง (นับเฉพาะคนที่ได้คลิป ไม่ข้ามเลข)
+        mark_sum, mark_rows = len(summary), len(rows_for_report)
         player = s_.get("player", s_["_key"])
         if src.name != VIDEO_NAME:
             print(f"คำเตือน: '{s_['_key']}' ใช้ไฟล์ {src.name} (วิดีโอไม่ได้ปิดสมบูรณ์ เช่น ปิดหน้าต่าง/โปรแกรมค้างกลางทาง — กู้มาใช้ได้ ตรวจดูคลิปด้วย)", file=sys.stderr)
-        pdir = out / f"คนที่{n_players}_{_safe_name(player)}"
+        pdir = out / f"คนที่{no}_{_safe_name(player)}"
         pdir.mkdir(parents=True, exist_ok=True)
-        summary += ["=" * 60, f"คนที่ {n_players}: {player}  (โฟลเดอร์ {pdir.name}, {len(spans)} ครั้ง)", "=" * 60, ""]
+        summary += ["=" * 60, f"คนที่ {no}: {player}  (โฟลเดอร์ {pdir.name}, {len(spans)} ครั้ง)", "=" * 60, ""]
         made = 0
         for sp in spans:
             rep = by_id[sp["rep_id"]]
@@ -1090,7 +1115,7 @@ def cmd_export(a) -> int:
                 continue
             made += 1
             n_clips += 1
-            rows_for_report.append({"player_no": n_players, "player": player, "rep_id": sp["rep_id"], "file": f"{pdir.name}/{name}",
+            rows_for_report.append({"player_no": no, "player": player, "rep_id": sp["rep_id"], "file": f"{pdir.name}/{name}",
                                     "level": ex["level"], "headline": ex["headline"], "start": sp["start"], "end": sp["end"], "frames": n})
             summary += [f"[{pdir.name}/{name}]", ex["headline"], "",
                         "  ผลตามเกณฑ์เทรนเนอร์ (ตัดสินถูก/ผิด):"]
@@ -1101,6 +1126,12 @@ def cmd_export(a) -> int:
                         "  ข้อสังเกต paper: ใช่ / ไม่ใช่ / ไม่แน่ใจ เพราะ ____________________________________________", ""]
         if not made:
             shutil.rmtree(pdir, ignore_errors=True)               # ไม่ทิ้งโฟลเดอร์ผู้เล่นว่างๆ ให้เทรนเนอร์
+            del summary[mark_sum:], rows_for_report[mark_rows:]    # ไม่เว้นเลขคน/ไม่ทิ้งหัวข้อคนที่ไม่มีคลิป
+            summary += [f"[ไม่มีคลิป] ผู้เล่น {player} ({s_['_key']}) — ตัดคลิปไม่ได้เลย (วิดีโอเสีย)", ""]
+        else:
+            n_players = no
+            if len(spans) < EXPECTED_REPS:
+                print(f"คำเตือน: {player} มีแค่ {len(spans)} ครั้ง (ปกติ {EXPECTED_REPS}) — ถ้าอยากได้ครบ ให้บันทึกใหม่ (export ใช้เซสชันที่ได้ครั้งมากสุดอันเดียว ไม่รวมหลายเซสชัน)", file=sys.stderr)
     if not n_clips:
         print("ผิดพลาด: ไม่มีคลิปที่ตัดได้ (ต้องมี video.mp4 และอย่างน้อย 1 ครั้งที่ตรวจเจอ)", file=sys.stderr)
         shutil.rmtree(out, ignore_errors=True)
