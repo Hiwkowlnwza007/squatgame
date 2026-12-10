@@ -634,3 +634,9 @@ reviewer ตรวจซ้ำการแก้ของรอบ 6: ยืน�
 - merge origin/game (2d56f15: docs/architecture ของเพื่อน)
 - `docs/architecture/Unity_System_Architecture.drawio`: เติมกรอบ MediaPipe (5 กล่อง) และช่อง A=UDP 5006 คำสั่ง / B=UDP 5005 ผลตรวจ / C=HTTP MJPEG 8766 (เส้น C เปลี่ยนเป็นเส้นทึบ เพราะใช้จริง) แก้เฉพาะส่วนของเรา **ยังไม่ได้เปิดดูใน diagrams.net** (ตรวจแค่ XML ถูกต้อง)
 - `Form_Quest_System_Architecture.pdf` เพิ่มหน้าภาพรวม Python+Unity (4 หน้า); ฝั่ง Unity อ้างจากเอกสารเพื่อน ไม่ได้เทียบซอร์ส
+
+## 2026-12-10 — ส่งโครงกระดูก MediaPipe เป็นข้อมูลแยก (`.skeleton.json` + `--clip-skeleton`)
+- `clip_recorder.py`: `_pick_source` (แยกจาก `sample` ใช้ร่วมกัน ไม่เปลี่ยนพฤติกรรมเดิม), `build_skeleton` (จุด 33 จุดต่อเฟรมจริง + `timeline` ต่อเฟรมวิดีโอ), `iter_clip_frames(burn_skeleton)`, `ClipRecorder(burn_skeleton)` เขียน `<คลิป>.skeleton.json` ทุกคลิป
+- `squat_detector.py`: `--clip-skeleton burn|none` (env `FORMQUEST_CLIP_SKELETON`), `clip_ready`/`index.json` มี `skeleton_path` + `skeleton_burned_in`, ลบ `rep*.skeleton.json` ตอนล้างคลิปเก่า
+- ค่าเริ่มต้นไม่เปลี่ยน (ยังฝังเส้นโครงในวิดีโอ) → Unity ปัจจุบันไม่ต้องแก้อะไร
+- ทดสอบ: `test_skeleton_export.py` (ใหม่) ส่วนหน่วย 11 ข้อผ่าน; ส่วนซ้อม Unity (`unity_rehearsal` เวลาจริง) ผ่านตอนเครื่องว่าง แต่ reviewer รันตอนเครื่องโหลดหนักได้ 0 คลิป → เทสต์ปรับให้ลองซ้ำ 3 ครั้งแล้ว SKIP พร้อมเหตุผล ไม่ใช่ PASS เงียบ; Unity ยังไม่มีโค้ดอ่านไฟล์นี้ (ยังไม่ได้ทดสอบกับ Unity จริง) บันทึกใน NOTES N7 / FOR_UNITY / PROTOCOL

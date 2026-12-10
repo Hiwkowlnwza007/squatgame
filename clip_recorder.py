@@ -382,7 +382,52 @@ def build_captions(entries, annotations, rep_id, size, fps=None, strip_h=0):
             "captions": caps}
 
 
-def iter_clip_frames(entries, annotations, rep_id, size=None, burn_text=True):
+def _pick_source(times, ts):
+    """เฟรมจริงที่ใช้ที่เวลา ts (ไม่ผสมสองเฟรม: การผสมที่สโลว์ 0.4 ทำให้ตัวคนเป็นภาพซ้อน "แยกร่าง" เมื่อกล้องจับได้แค่ ~10-20 fps;
+    ภาพจึงกระตุกเล็กน้อยแต่คมและโครงกระดูกตรงกับตัวคน) คืน (j, i0, i1) — ใช้ร่วมกันระหว่างวาดคลิปกับ build_skeleton ให้ตรงกันเป๊ะ"""
+    i1 = int(np.clip(np.searchsorted(times, ts, side="right"), 1, max(len(times) - 1, 1)))
+    i0 = max(i1 - 1, 0)
+    i1 = min(i1, len(times) - 1)
+    k = float(np.clip((ts - times[i0]) / max(times[i1] - times[i0], 1e-6), 0, 1)) if i1 != i0 else 0.0
+    return (i1 if k >= 0.5 else i0), i0, i1
+
+
+def build_skeleton(entries, annotations, rep_id, size, strip_h=0, fps=None):
+    """โครงกระดูก MediaPipe ของคลิปเป็น "ข้อมูล" (ให้ Unity วาดเองทับวิดีโอได้) — ใช้ไทม์ไลน์เดียวกับคลิปเป๊ะ
+    frames = เฟรมจริงที่ไม่ซ้ำ (x,y = พิกัด 0-1 ของ "ภาพกล้อง" ไม่รวมแถบข้อความ, v = visibility 0-1; None = ไม่เห็นตัว)
+    timeline[k] = ดัชนีใน frames ที่ต้องโชว์ที่เฟรมวิดีโอที่ k (เวลา = k/fps) — ช่วงสโลว์/หยุดภาพจึงชี้เฟรมเดิมซ้ำ"""
+    fps = fps or OUT_FPS
+    if not entries:
+        return None
+    times = np.array([e[0] for e in entries])
+    t_first, t_last = float(times[0]), float(times[-1])
+    freezes = _freezes(annotations, t_first, t_last)
+    plan = _make_plan(annotations, t_first, t_last, len(freezes))
+    used, other, timeline = {}, {}, []
+    for ts, _fa in _timeline(t_first, t_last, freezes, plan):
+        j, i0, i1 = _pick_source(times, ts)
+        if j not in used:
+            used[j] = len(used)
+            other[j] = i0 if j == i1 else i1              # เฟรมข้างเคียง ใช้แทน visibility เมื่อเฟรมนี้ไม่มี (เหมือนตอนวาดคลิป)
+        timeline.append(used[j])
+    frames = []
+    for j in sorted(used, key=used.get):
+        lm, vis = entries[j][2], entries[j][3]
+        if lm is None:                                    # คลิปไม่วาดโครงที่เฟรมนี้เช่นกัน
+            frames.append(None)
+            continue
+        v = vis if vis is not None else entries[other[j]][3]
+        frames.append([[round(float(lm[i][0]), 4), round(float(lm[i][1]), 4),
+                        1.0 if v is None else round(float(v[i]), 3)] for i in range(len(lm))])   # ไม่มี visibility = ถือว่าเห็น (ตรงกับ draw_skeleton ที่วาดเมื่อ vis=None)
+    return {"rep_id": rep_id, "fps": fps, "duration_s": round(len(timeline) / fps, 3),
+            "width": int(size[0]), "image_height": int(size[1]), "strip_height": int(strip_h),
+            "coords": "x,y = 0-1 ของภาพกล้อง (ซ้าย→ขวา, บน→ล่าง, ไม่รวมแถบข้อความใต้ภาพ); ภาพเดียวกับในวิดีโอ (หลังหมุน/พลิกแล้ว)",
+            "landmark_set": "MediaPipe Pose 33 จุด (index 0-32)", "links": [list(p) for p in BODY_LINKS],
+            "body_points": list(BODY_POINTS), "visible_min": 0.5,
+            "frames": frames, "timeline": timeline}
+
+
+def iter_clip_frames(entries, annotations, rep_id, size=None, burn_text=True, burn_skeleton=True):
     """สร้างเฟรมของคลิป (generator) — ทั้งรอบ (ก่อนย่อ → ยืนสุด):
     - ช่วงที่ไม่ผิดเล่นความเร็วจริง; ช่วงผิดสโลว์ (SLOW เท่า แสดงเฟรมจริงซ้ำ ไม่ผสมเฟรม ไม่ให้เกิดภาพซ้อน)
     - หยุดภาพ HOLD_S วินาทีที่จุดผิดชัดสุด (สูงสุด MAX_FREEZES จุด) พร้อมสปอตไลต์วงแดงเต้นๆ ที่จุดผิด
@@ -434,13 +479,7 @@ def iter_clip_frames(entries, annotations, rep_id, size=None, burn_text=True):
         return strip_cache[key]
 
     def sample(ts):
-        i1 = int(np.clip(np.searchsorted(times, ts, side="right"), 1, max(len(times) - 1, 1)))
-        i0 = max(i1 - 1, 0)
-        i1 = min(i1, len(times) - 1)
-        k = float(np.clip((ts - times[i0]) / max(times[i1] - times[i0], 1e-6), 0, 1)) if i1 != i0 else 0.0
-        # ใช้เฟรมจริงที่ใกล้ที่สุดเฟรมเดียว (ไม่ผสมสองเฟรม): การผสมที่สโลว์ 0.4 ทำให้ตัวคนเป็นภาพซ้อน "แยกร่าง"
-        # เมื่อกล้องจับได้แค่ ~10-20 fps; ภาพจึงกระตุกเล็กน้อยแต่คมและโครงกระดูกตรงกับตัวคน
-        j = i1 if k >= 0.5 else i0
+        j, i0, i1 = _pick_source(times, ts)
         img = img_at(j).copy()
         lm = lms[j]
         vis = viss[j] if viss[j] is not None else viss[i0 if j == i1 else i1]
@@ -472,7 +511,8 @@ def iter_clip_frames(entries, annotations, rep_id, size=None, burn_text=True):
             img = (img * mask + (img * 0.35) * (1 - mask)).astype(np.uint8)
             pulse = 1.0 + 0.12 * np.sin(anim * 0.5)
             cv2.circle(img, (int(c[0]), int(c[1])), int(r * pulse), RED, 3, cv2.LINE_AA)
-        draw_skeleton(img, lm, vis, red)
+        if burn_skeleton:                                 # False = Unity วาดเองจาก <คลิป>.skeleton.json (สปอตไลต์วงแดงยังอยู่)
+            draw_skeleton(img, lm, vis, red)
         shown = (focus or act or [None])[0] or min(
             annotations, key=lambda a: min(abs(ts - a["start_s"]), abs(ts - a["end_s"])), default=None)
         # แถบเวลา (ช่วงแดง = ช่วงที่ผิด)
@@ -556,16 +596,18 @@ def write_mp4(path: str, frames, fps: float, size) -> int:
 class ClipRecorder:
     """ตัดคลิปในเธรดแยก ไม่ให้ลูปกล้อง/เกมสะดุด"""
 
-    def __init__(self, ring: FrameRing, out_dir: str = "clips", burn_text: bool = True):
+    def __init__(self, ring: FrameRing, out_dir: str = "clips", burn_text: bool = True, burn_skeleton: bool = True):
         _ACTIVE["stop"] = False                          # recorder ใหม่ = เริ่มรอบใหม่ (shutdown ครั้งก่อนตั้งธงหยุดไว้)
         self.ring = ring
         self.burn_text = burn_text                      # False = ไม่ฝังข้อความในวิดีโอ (ให้ Unity วาดเองจากไฟล์ .captions.json)
+        self.burn_skeleton = burn_skeleton              # False = ไม่วาดโครงกระดูกลงวิดีโอ (ให้ Unity วาดเองจากไฟล์ .skeleton.json) — ไฟล์ .skeleton.json เขียนเสมอทั้งสองโหมด
         # พาธเต็ม: เกมอาจเปิด Python จากโฟลเดอร์อื่น พาธแบบ relative ("clips\rep001.mp4") จะหาไฟล์ไม่เจอ
         self.out_dir = Path(out_dir).resolve()
         self.out_dir.mkdir(parents=True, exist_ok=True)
         self._q: queue.Queue = queue.Queue()
         self.shutting_down: str | None = None            # ตั้งตอน shutdown() ฆ่า ffmpeg: ใช้เป็นเหตุผลใน clip_ready.error ของคลิปที่ถูกตัด
         self.captions: dict = {}                        # rep_id -> พาธ .captions.json ที่เขียนสำเร็จจริง (เขียนไม่ได้ = ไม่มีคีย์)
+        self.skeletons: dict = {}                       # rep_id -> พาธ .skeleton.json ที่เขียนสำเร็จจริง (เขียนไม่ได้ = ไม่มีคีย์)
         self.errors: dict = {}                          # rep_id -> ข้อความสั้นๆ ว่าคลิปล้มเพราะอะไร (App อ่านไปใส่ clip_ready.error)
         self._worker = threading.Thread(target=self._run, daemon=True)
         self._worker.start()
@@ -603,19 +645,20 @@ class ClipRecorder:
         entries = self.ring.window(t0, t1)              # snapshot ทันที ก่อนที่ ring จะถูกทับ
         name = f"rep{rep_id:03d}_{'-'.join(str(a['check_id']) for a in annotations)}{tag}.mp4"
         path = str(self.out_dir / name)
-        self._q.put((path, entries, annotations, rep_id, on_done, self.ring.size, self.burn_text))
+        self._q.put((path, entries, annotations, rep_id, on_done, self.ring.size, self.burn_text, self.burn_skeleton))
         return path
 
     def _run(self):
         while True:
             path, entries, annotations, rep_id, on_done, size, *rest = self._q.get()
             burn_text = rest[0] if rest else True
+            burn_skel = rest[1] if len(rest) > 1 else True
             n = 0
             try:
                 if entries:
                     h, w = _decode(entries[0][1], size).shape[:2]
                     sh = strip_height(annotations, w, burn_text)
-                    n = write_mp4(path, iter_clip_frames(entries, annotations, rep_id, (w, h), burn_text), OUT_FPS, (w, h + sh))
+                    n = write_mp4(path, iter_clip_frames(entries, annotations, rep_id, (w, h), burn_text, burn_skel), OUT_FPS, (w, h + sh))
                     if n:                               # ไฟล์ข้อความคู่กับคลิป: <ชื่อคลิป>.captions.json (เขียนไม่ได้ต้องไม่ทำให้คลิปเสีย)
                         try:
                             cap = build_captions(entries, annotations, rep_id, (w, h), strip_h=sh)
@@ -625,6 +668,16 @@ class ClipRecorder:
                             self.captions[rep_id] = str(cap_path)
                         except Exception as exc:        # noqa: BLE001
                             print(f"[clip] captions error rep {rep_id}: {exc}", file=sys.stderr, flush=True)
+                        try:                            # โครงกระดูกเป็นข้อมูล: <ชื่อคลิป>.skeleton.json (เขียนไม่ได้ต้องไม่ทำให้คลิป/captions เสีย)
+                            sk = build_skeleton(entries, annotations, rep_id, (w, h), strip_h=sh)
+                            sk["skeleton_burned_in"] = bool(burn_skel)
+                            sk_path = Path(path).with_suffix(".skeleton.json")
+                            tmp_sk = sk_path.with_name(sk_path.name + ".part")          # เขียนไฟล์ชั่วคราวแล้ว replace: ปิดโปรแกรมกลางคันไม่เหลือ JSON ครึ่งไฟล์
+                            tmp_sk.write_text(json.dumps(sk, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+                            os.replace(tmp_sk, sk_path)
+                            self.skeletons[rep_id] = str(sk_path)
+                        except Exception as exc:        # noqa: BLE001
+                            print(f"[clip] skeleton error rep {rep_id}: {exc}", file=sys.stderr, flush=True)
             except Exception as exc:                    # noqa: BLE001
                 print(f"[clip] error rep {rep_id}: {exc}", file=sys.stderr, flush=True)
                 self.errors[rep_id] = f"{type(exc).__name__}: {exc}"[:120]

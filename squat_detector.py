@@ -161,7 +161,7 @@ class App:
                                    bc.Button("QUIT", "ออก", 0.30, 0.60, 0.40, 0.14)])
         self.next_menu = bc.Menu([bc.Button("NEXT", "เทิร์นต่อไป", 0.30, 0.74, 0.40, 0.13)])
         self.ring = cr.FrameRing(store_images=(args.clip_style == "video"))
-        self.recorder = None if args.no_clips else cr.ClipRecorder(self.ring, args.clips_dir, burn_text=(args.clip_text == "burn"))
+        self.recorder = None if args.no_clips else cr.ClipRecorder(self.ring, args.clips_dir, burn_text=(args.clip_text == "burn"), burn_skeleton=(args.clip_skeleton == "burn"))
         self.live_filter = sc.LiveFlagFilter()
         self.turn_end_s = args.turn_end_s
         self.calib = sc.Calibrator(self.mode)
@@ -203,7 +203,7 @@ class App:
         d = Path(self.args.clips_dir)
         if not d.is_dir():
             return
-        for f in list(d.glob("rep*.mp4")) + list(d.glob("rep*.mp4.part")) + list(d.glob("rep*.captions.json")) + list(d.glob("timing.jsonl")):
+        for f in list(d.glob("rep*.mp4")) + list(d.glob("rep*.mp4.part")) + list(d.glob("rep*.captions.json")) + list(d.glob("rep*.skeleton.json")) + list(d.glob("rep*.skeleton.json.part")) + list(d.glob("timing.jsonl")):
             try:
                 f.unlink()
             except OSError as exc:                       # เช่น Unity เปิดไฟล์ค้างอยู่ — ข้ามได้ ไม่ให้เกมล้ม
@@ -243,14 +243,15 @@ class App:
         except OSError as exc:
             print(f"[clips] เขียน timing.jsonl ไม่ได้: {exc}", file=sys.stderr, flush=True)
 
-    def _write_index(self, rep_id, path, dur, annotations, captions_path=None, text_burned_in=True):
+    def _write_index(self, rep_id, path, dur, annotations, captions_path=None, text_burned_in=True, skeleton_path=None, skeleton_burned_in=True):
         """clips/index.json = รายการคลิปทั้งเซสชัน ให้เกมอ่านตอนจบเกม (กันพลาด UDP/เกมเปิดทีหลัง)"""
         if not path:
             return True
         with self.index_lock:
             self.clip_index = [c for c in self.clip_index if c["rep_id"] != rep_id]
             self.clip_index.append({"rep_id": rep_id, "path": path, "duration_s": dur, "annotations": annotations,
-                                    "captions_path": captions_path, "text_burned_in": text_burned_in})
+                                    "captions_path": captions_path, "text_burned_in": text_burned_in,
+                                    "skeleton_path": skeleton_path, "skeleton_burned_in": skeleton_burned_in})
             self.clip_index.sort(key=lambda c: c["rep_id"])
             return self._write_index_file()
 
@@ -543,7 +544,9 @@ class App:
                 err = self.recorder.errors.pop(rid, None)
                 cap = self.recorder.captions.pop(rid, None) if p else None      # จากผลจริงของ recorder (เขียนไม่ได้ = None)
                 burned = bool(self.recorder.burn_text)
-                index_ok = self._write_index(rid, p, dur, ann, cap, burned)
+                skel = self.recorder.skeletons.pop(rid, None) if p else None   # เหมือน captions: เขียนไม่ได้ = None
+                skel_burned = bool(self.recorder.burn_skeleton)
+                index_ok = self._write_index(rid, p, dur, ann, cap, burned, skel, skel_burned)
                 wait_s = round(time.monotonic() - self.rep_sent_at.get(rid, time.monotonic()), 2)
                 if p:
                     self.clip_waits.append(wait_s)
@@ -554,6 +557,8 @@ class App:
                                "error": None if p else (err or "สร้างคลิปไม่สำเร็จ"),
                                "captions_path": cap,
                                "text_burned_in": burned,
+                               "skeleton_path": skel,
+                               "skeleton_burned_in": skel_burned,
                                "pending_clips": max(self.recorder.pending() - 1, 0),
                                "wait_s": wait_s,         # วินาทีตั้งแต่ส่ง rep จนส่ง clip_ready (เวลาสร้างคลิปรวมคิว) — เพิ่มเข้ามา ไม่กระทบฟิลด์เดิม
                                "index_ok": bool(index_ok)})     # false = เขียน index.json ไม่ได้ (ไฟล์ถูกเปิดค้าง) ให้ใช้ path ใน event นี้แทน
@@ -787,6 +792,8 @@ def build_parser():
                     help="video = ภาพจริง+โครงกระดูก (เห็นหน้าผู้เล่น) / skeleton = โครงกระดูกบนพื้นเรียบ ไม่เก็บภาพกล้องเลย")
     ap.add_argument("--clip-text", default=os.environ.get("FORMQUEST_CLIP_TEXT", "burn") if os.environ.get("FORMQUEST_CLIP_TEXT") in ("burn", "none") else "burn", choices=["burn", "none"],
                     help="burn = ฝังข้อความในวิดีโอรีเพลย์ (ค่าเดิม) / none = ไม่ฝัง ให้ Unity วาดเองจากไฟล์ <คลิป>.captions.json")
+    ap.add_argument("--clip-skeleton", default=os.environ.get("FORMQUEST_CLIP_SKELETON", "burn") if os.environ.get("FORMQUEST_CLIP_SKELETON") in ("burn", "none") else "burn", choices=["burn", "none"],
+                    help="burn = วาดโครงกระดูกลงวิดีโอรีเพลย์ (ค่าเดิม) / none = ไม่วาด ให้ Unity วาดเองจาก <คลิป>.skeleton.json (ไฟล์นี้เขียนทุกคลิปทั้งสองโหมด)")
     ap.add_argument("--external-menu", action="store_true",
                     help="เมนูอยู่ที่เกม (Unity): ไม่ทำตามปุ่ม Resume/Quit/Start และท่ามือ (pause/start) ของเมนูในตัว; ส่ง pointer ทุกสถานะ (พร้อม reason เมื่อไม่มีเคอร์เซอร์) และ gesture ให้เกมตัดสินเอง")
     ap.add_argument("--rotate", type=int, default=0, choices=[0, 90, 180, 270],
