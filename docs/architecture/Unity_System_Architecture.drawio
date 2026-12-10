@@ -1,0 +1,589 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mxfile host="app.diagrams.net" type="device" version="24.7.17">
+  <diagram id="unity-page-1" name="01 Unity Architecture">
+    <mxGraphModel dx="2200" dy="1400" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2200" pageHeight="1400" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="n1" value="SYSTEM ARCHITECTURE  /  UNITY" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=34;fontColor=#182D43;fontStyle=1;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="30" y="20" width="2140" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="n2" value="เกมสควอทต่อสู้ไคจู • ฝั่ง Unity พร้อมเส้นเชื่อมและช่องว่างให้ทีม MediaPipe เติม" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=22;fontColor=#526477;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="30" y="83" width="2140" height="42" as="geometry" />
+        </mxCell>
+        <mxCell id="n3" value="" style="rounded=1;arcSize=10;whiteSpace=wrap;html=0;fillColor=#FAFDFC;strokeColor=#9BBFAF;strokeWidth=2;dashed=1;" vertex="1" parent="1">
+          <mxGeometry x="30" y="160" width="400" height="1090" as="geometry" />
+        </mxCell>
+        <mxCell id="n4" value="MEDIAPIPE" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=27;fontColor=#347561;fontStyle=1;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="50" y="175" width="360" height="48" as="geometry" />
+        </mxCell>
+        <mxCell id="n5" value="" style="rounded=1;arcSize=10;whiteSpace=wrap;html=0;fillColor=#FBFDFF;strokeColor=#83A8CA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="820" y="160" width="1350" height="1090" as="geometry" />
+        </mxCell>
+        <mxCell id="n6" value="UNITY  |  เกม / หน้าจอ / เสียง / ผลลัพธ์" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=27;fontColor=#315D88;fontStyle=1;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="845" y="175" width="1290" height="48" as="geometry" />
+        </mxCell>
+        <mxCell id="n7" value="" style="rounded=1;arcSize=10;whiteSpace=wrap;html=0;fillColor=#F0F7FF;strokeColor=#5B8EC1;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="860" y="270" width="320" height="210" as="geometry" />
+        </mxCell>
+        <mxCell id="n8" value="External Data Bridge" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=21;fontColor=#182D43;fontStyle=1;strokeColor=none;fillColor=none;" vertex="1" parent="n7">
+          <mxGeometry x="18.0" y="12.0" width="284" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="n9" value="รับ–ส่งข้อมูลกับระบบภายนอก&#10;อ่าน / ตรวจรูปแบบข้อมูล&#10;ตรวจ timeout และการเชื่อมต่อ&#10;แยกข้อมูลท่าออกจากข้อมูลภาพ" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="n7">
+          <mxGeometry x="18.0" y="60.0" width="284" height="140" as="geometry" />
+        </mxCell>
+        <mxCell id="n10" value="" style="rounded=1;arcSize=10;whiteSpace=wrap;html=0;fillColor=#F0F7FF;strokeColor=#5B8EC1;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="1280" y="270" width="340" height="210" as="geometry" />
+        </mxCell>
+        <mxCell id="n11" value="Input Gate &amp; Router" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=21;fontColor=#182D43;fontStyle=1;strokeColor=none;fillColor=none;" vertex="1" parent="n10">
+          <mxGeometry x="18.0" y="12.0" width="304" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="n12" value="แยกสถานะท่ากับผลจบครั้ง&#10;กันผลซ้ำ / ผลค้างจากรอบก่อน&#10;รับเฉพาะโหมดและจังหวะที่พร้อม&#10;ส่งผลให้เกมหรือระบบฝึก" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="n10">
+          <mxGeometry x="18.0" y="60.0" width="304" height="140" as="geometry" />
+        </mxCell>
+        <mxCell id="n13" value="" style="rounded=1;arcSize=10;whiteSpace=wrap;html=0;fillColor=#F0F7FF;strokeColor=#5B8EC1;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="860" y="610" width="320" height="230" as="geometry" />
+        </mxCell>
+        <mxCell id="n14" value="Flow &amp; Session Controller" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=21;fontColor=#182D43;fontStyle=1;strokeColor=none;fillColor=none;" vertex="1" parent="n13">
+          <mxGeometry x="18.0" y="12.0" width="284" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="n15" value="จัดหน้าและสถานะ session&#10;เลือกระดับ / เริ่ม / พัก / ต่อ / ออก&#10;ควบคุมความพร้อมรับผลใหม่&#10;รีเซ็ตเกมใหม่โดยไม่รับผลเก่า" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="n13">
+          <mxGeometry x="18.0" y="60.0" width="284" height="160" as="geometry" />
+        </mxCell>
+        <mxCell id="n16" value="" style="rounded=1;arcSize=10;whiteSpace=wrap;html=0;fillColor=#F0F7FF;strokeColor=#5B8EC1;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="1280" y="610" width="340" height="230" as="geometry" />
+        </mxCell>
+        <mxCell id="n17" value="Battle / Game Manager" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=21;fontColor=#182D43;fontStyle=1;strokeColor=none;fillColor=none;" vertex="1" parent="n16">
+          <mxGeometry x="18.0" y="12.0" width="304" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="n18" value="โจมตี–ป้องกันสลับกัน 5 รอบ&#10;นับครบ 10 ครั้ง ทั้งถูกและผิด&#10;ตัดสินแอ็กชัน / ปรับ HP / เก็บสถิติ&#10;ส่งผลจบเกมเมื่อครบเซ็ต" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="n16">
+          <mxGeometry x="18.0" y="60.0" width="304" height="160" as="geometry" />
+        </mxCell>
+        <mxCell id="n19" value="" style="rounded=1;arcSize=10;whiteSpace=wrap;html=0;fillColor=#F0F7FF;strokeColor=#5B8EC1;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="860" y="1010" width="320" height="180" as="geometry" />
+        </mxCell>
+        <mxCell id="n20" value="Player / Camera View" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=21;fontColor=#182D43;fontStyle=1;strokeColor=none;fillColor=none;" vertex="1" parent="n19">
+          <mxGeometry x="18.0" y="12.0" width="284" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="n21" value="แสดงภาพและกรอบยืนเต็มตัว&#10;สถานะพร้อม / ไม่พร้อมจากข้อมูล&#10;วางภาพผู้เล่นในฉากต่อสู้" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="n19">
+          <mxGeometry x="18.0" y="60.0" width="284" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="n22" value="" style="rounded=1;arcSize=10;whiteSpace=wrap;html=0;fillColor=#F0F7FF;strokeColor=#5B8EC1;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="1280" y="1010" width="340" height="180" as="geometry" />
+        </mxCell>
+        <mxCell id="n23" value="Tutorial Controller" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=21;fontColor=#182D43;fontStyle=1;strokeColor=none;fillColor=none;" vertex="1" parent="n22">
+          <mxGeometry x="18.0" y="12.0" width="304" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="n24" value="เล่นคลิปสควอทให้ทำตาม&#10;รับผลฝึกและสรุปจุดแก้ไข&#10;ลองใหม่ได้ / ไปเริ่มเกมได้" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="n22">
+          <mxGeometry x="18.0" y="60.0" width="304" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="n25" value="" style="rounded=1;arcSize=10;whiteSpace=wrap;html=0;fillColor=#FFF7EC;strokeColor=#D59B4C;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="1790" y="270" width="340" height="210" as="geometry" />
+        </mxCell>
+        <mxCell id="n26" value="UI / HUD / Result Screen" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=21;fontColor=#182D43;fontStyle=1;strokeColor=none;fillColor=none;" vertex="1" parent="n25">
+          <mxGeometry x="18.0" y="12.0" width="304" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="n27" value="หน้าวางกล้องและคำสั่งทำท่า&#10;HP / เทิร์น / สถานะเชื่อมต่อ&#10;หน้าพัก / ตั้งค่าเสียง&#10;ผลลัพธ์และสถิติหลังจบเซ็ต" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="n25">
+          <mxGeometry x="18.0" y="60.0" width="304" height="140" as="geometry" />
+        </mxCell>
+        <mxCell id="n28" value="" style="rounded=1;arcSize=10;whiteSpace=wrap;html=0;fillColor=#FFF7EC;strokeColor=#D59B4C;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="1790" y="610" width="340" height="180" as="geometry" />
+        </mxCell>
+        <mxCell id="n29" value="Animation / VFX / Audio" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=21;fontColor=#182D43;fontStyle=1;strokeColor=none;fillColor=none;" vertex="1" parent="n28">
+          <mxGeometry x="18.0" y="12.0" width="304" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="n30" value="โจมตี / โล่ / โดนโจมตี&#10;เล่นภาพและเสียงตามเหตุการณ์&#10;แจ้งเล่นจบให้ระบบรับครั้งต่อไป" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="n28">
+          <mxGeometry x="18.0" y="60.0" width="304" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="n31" value="" style="rounded=1;arcSize=10;whiteSpace=wrap;html=0;fillColor=#FFF7EC;strokeColor=#D59B4C;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="1790" y="1010" width="340" height="180" as="geometry" />
+        </mxCell>
+        <mxCell id="n32" value="Robot Feedback Presenter" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=21;fontColor=#182D43;fontStyle=1;strokeColor=none;fillColor=none;" vertex="1" parent="n31">
+          <mxGeometry x="18.0" y="12.0" width="304" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="n33" value="แปลงชนิดท่าผิดเป็นคำแนะนำ&#10;แสดงหุ่นยนต์ / ข้อความ / เสียง&#10;ให้คำแนะนำหลักหลังจบครั้ง" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="n31">
+          <mxGeometry x="18.0" y="60.0" width="304" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="n34" value="" style="edgeStyle=none;rounded=0;html=0;endArrow=block;endFill=1;strokeColor=#52718E;strokeWidth=2;dashed=0;jumpStyle=arc;exitX=0.0;exitY=0.2857142857142857;exitDx=0;exitDy=0;exitPerimeter=0;entryX=1.0;entryY=0.1559633027522936;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="n7" target="n3">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="860" y="330" as="sourcePoint" />
+            <mxPoint x="430" y="330" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="n35" value="" style="edgeStyle=none;rounded=0;html=0;endArrow=block;endFill=1;strokeColor=#52718E;strokeWidth=2;dashed=0;jumpStyle=arc;exitX=1.0;exitY=0.24770642201834864;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.0;entryY=0.7619047619047619;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="n3" target="n7">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="430" y="430" as="sourcePoint" />
+            <mxPoint x="860" y="430" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="n36" value="" style="edgeStyle=none;rounded=0;html=0;endArrow=block;endFill=1;strokeColor=#929DAC;strokeWidth=2;dashed=1;jumpStyle=arc;exitX=1.0;exitY=0.8715596330275229;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.0;entryY=0.5555555555555556;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="n3" target="n19">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="430" y="1110" as="sourcePoint" />
+            <mxPoint x="860" y="1110" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="n37" value="A" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=center;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=23;fontColor=#182D43;fontStyle=1;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="450" y="300" width="40" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="n38" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#FFFFFF;strokeColor=#AEBAC8;strokeWidth=2;dashed=1;fontFamily=Noto Sans Thai;fontSize=17;align=center;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="500" y="300" width="300" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="n39" value="B" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=center;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=23;fontColor=#182D43;fontStyle=1;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="450" y="400" width="40" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="n40" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#FFFFFF;strokeColor=#AEBAC8;strokeWidth=2;dashed=1;fontFamily=Noto Sans Thai;fontSize=17;align=center;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="500" y="400" width="300" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="n41" value="C" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=center;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=23;fontColor=#182D43;fontStyle=1;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="450" y="1080" width="40" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="n42" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#FFFFFF;strokeColor=#AEBAC8;strokeWidth=2;dashed=1;fontFamily=Noto Sans Thai;fontSize=17;align=center;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="500" y="1080" width="300" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="n43" value="" style="edgeStyle=none;rounded=0;html=0;endArrow=block;endFill=1;strokeColor=#52718E;strokeWidth=2;dashed=0;jumpStyle=arc;exitX=1.0;exitY=0.4523809523809524;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.0;entryY=0.4523809523809524;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="n7" target="n10">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="1180" y="365" as="sourcePoint" />
+            <mxPoint x="1280" y="365" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="n44" value="ข้อมูลที่อ่านได้" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=center;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=16;fontColor=#52718E;fontStyle=0;strokeColor=none;fillColor=#FFFFFF;" vertex="1" parent="1">
+          <mxGeometry x="1185" y="315" width="90" height="46" as="geometry" />
+        </mxCell>
+        <mxCell id="n45" value="" style="edgeStyle=none;rounded=0;html=0;endArrow=block;endFill=1;strokeColor=#52718E;strokeWidth=2;dashed=0;jumpStyle=arc;exitX=0.5;exitY=1.0;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0.0;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="n7" target="n13">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="1020" y="480" as="sourcePoint" />
+            <mxPoint x="1020" y="610" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="n46" value="สถานะการเชื่อมต่อ" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=center;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=16;fontColor=#52718E;fontStyle=0;strokeColor=none;fillColor=#FFFFFF;" vertex="1" parent="1">
+          <mxGeometry x="902" y="520" width="236" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="n47" value="" style="edgeStyle=none;rounded=0;html=0;endArrow=block;endFill=1;strokeColor=#52718E;strokeWidth=2;dashed=0;jumpStyle=arc;exitX=0.5;exitY=1.0;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0.0;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="n10" target="n16">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="1450" y="480" as="sourcePoint" />
+            <mxPoint x="1450" y="610" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="n48" value="ผลจบครั้งที่ผ่านเงื่อนไข" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=center;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=16;fontColor=#52718E;fontStyle=0;strokeColor=none;fillColor=#FFFFFF;" vertex="1" parent="1">
+          <mxGeometry x="1305" y="520" width="290" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="n49" value="" style="edgeStyle=none;rounded=0;html=0;endArrow=block;endFill=1;strokeColor=#52718E;strokeWidth=2;dashed=0;jumpStyle=arc;exitX=0.0;exitY=0.8333333333333334;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.0;entryY=0.2777777777777778;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="n10" target="n22">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="1280" y="445" as="sourcePoint" />
+            <mxPoint x="1280" y="1060" as="targetPoint" />
+            <Array as="points">
+              <mxPoint x="1245" y="445" />
+              <mxPoint x="1245" y="1060" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="n50" value="ผลฝึก" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=center;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=16;fontColor=#52718E;fontStyle=0;strokeColor=none;fillColor=#FFFFFF;" vertex="1" parent="1">
+          <mxGeometry x="1213" y="927" width="64" height="37" as="geometry" />
+        </mxCell>
+        <mxCell id="n51" value="" style="edgeStyle=none;rounded=0;html=0;endArrow=block;endFill=1;strokeColor=#52718E;strokeWidth=2;dashed=0;jumpStyle=arc;exitX=1.0;exitY=0.5434782608695652;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.0;entryY=0.5434782608695652;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="n13" target="n16">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="1180" y="735" as="sourcePoint" />
+            <mxPoint x="1280" y="735" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="n52" value="เริ่ม / พัก&#10;โหมด / ระดับ" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=center;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=16;fontColor=#52718E;fontStyle=0;strokeColor=none;fillColor=#FFFFFF;" vertex="1" parent="1">
+          <mxGeometry x="1183" y="745" width="94" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="n53" value="" style="edgeStyle=none;rounded=0;html=0;endArrow=block;endFill=1;strokeColor=#52718E;strokeWidth=2;dashed=0;jumpStyle=arc;exitX=1.0;exitY=0.17391304347826086;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.17647058823529413;entryY=1.0;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="n13" target="n10">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="1180" y="650" as="sourcePoint" />
+            <mxPoint x="1340" y="480" as="targetPoint" />
+            <Array as="points">
+              <mxPoint x="1200" y="650" />
+              <mxPoint x="1200" y="505" />
+              <mxPoint x="1340" y="505" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="n54" value="โหมด / พร้อมรับ" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=center;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=16;fontColor=#52718E;fontStyle=0;strokeColor=none;fillColor=#FFFFFF;" vertex="1" parent="1">
+          <mxGeometry x="1185" y="557" width="102" height="48" as="geometry" />
+        </mxCell>
+        <mxCell id="n55" value="" style="edgeStyle=none;rounded=0;html=0;endArrow=block;endFill=1;strokeColor=#52718E;strokeWidth=2;dashed=0;jumpStyle=arc;exitX=0.8088235294117647;exitY=0.0;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.8088235294117647;entryY=1.0;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="n16" target="n10">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="1555" y="610" as="sourcePoint" />
+            <mxPoint x="1555" y="480" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="n56" value="เปิด / ปิดรับผล" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=center;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=16;fontColor=#52718E;fontStyle=0;strokeColor=none;fillColor=#FFFFFF;" vertex="1" parent="1">
+          <mxGeometry x="1495" y="566" width="120" height="35" as="geometry" />
+        </mxCell>
+        <mxCell id="n57" value="" style="edgeStyle=none;rounded=0;html=0;endArrow=block;endFill=1;strokeColor=#52718E;strokeWidth=2;dashed=0;jumpStyle=arc;exitX=1.0;exitY=0.8478260869565217;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.0;entryY=0.7222222222222222;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="n13" target="n22">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="1180" y="805" as="sourcePoint" />
+            <mxPoint x="1280" y="1140" as="targetPoint" />
+            <Array as="points">
+              <mxPoint x="1210" y="805" />
+              <mxPoint x="1210" y="1140" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="n58" value="เปิดโหมดฝึก" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=center;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=16;fontColor=#52718E;fontStyle=0;strokeColor=none;fillColor=#FFFFFF;" vertex="1" parent="1">
+          <mxGeometry x="1068" y="967" width="143" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="n59" value="" style="edgeStyle=none;rounded=0;html=0;endArrow=block;endFill=1;strokeColor=#52718E;strokeWidth=2;dashed=0;jumpStyle=arc;exitX=0.5;exitY=1.0;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0.0;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="n13" target="n19">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="1020" y="840" as="sourcePoint" />
+            <mxPoint x="1020" y="1010" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="n60" value="เปิดหน้ากล้อง / ภาพผู้เล่น" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=center;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=16;fontColor=#52718E;fontStyle=0;strokeColor=none;fillColor=#FFFFFF;" vertex="1" parent="1">
+          <mxGeometry x="864" y="906" width="312" height="43" as="geometry" />
+        </mxCell>
+        <mxCell id="n61" value="" style="edgeStyle=none;rounded=0;html=0;endArrow=block;endFill=1;strokeColor=#52718E;strokeWidth=2;dashed=0;jumpStyle=arc;exitX=1.0;exitY=0.3333333333333333;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.0;entryY=0.3333333333333333;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="n10" target="n25">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="1620" y="340" as="sourcePoint" />
+            <mxPoint x="1790" y="340" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="n62" value="สถานะท่า / tracking" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=center;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=16;fontColor=#52718E;fontStyle=0;strokeColor=none;fillColor=#FFFFFF;" vertex="1" parent="1">
+          <mxGeometry x="1625" y="287" width="160" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="n63" value="" style="edgeStyle=none;rounded=0;html=0;endArrow=block;endFill=1;strokeColor=#52718E;strokeWidth=2;dashed=0;jumpStyle=arc;exitX=1.0;exitY=0.13043478260869565;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.0;entryY=0.7142857142857143;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="n16" target="n25">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="1620" y="640" as="sourcePoint" />
+            <mxPoint x="1790" y="420" as="targetPoint" />
+            <Array as="points">
+              <mxPoint x="1680" y="640" />
+              <mxPoint x="1680" y="420" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="n64" value="HP / เทิร์น / ผลจบเกม" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=center;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=16;fontColor=#52718E;fontStyle=0;strokeColor=none;fillColor=#FFFFFF;" vertex="1" parent="1">
+          <mxGeometry x="1632" y="520" width="147" height="65" as="geometry" />
+        </mxCell>
+        <mxCell id="n65" value="" style="edgeStyle=none;rounded=0;html=0;endArrow=block;endFill=1;strokeColor=#52718E;strokeWidth=2;dashed=0;jumpStyle=arc;exitX=1.0;exitY=0.43478260869565216;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.0;entryY=0.5555555555555556;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="n16" target="n28">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="1620" y="710" as="sourcePoint" />
+            <mxPoint x="1790" y="710" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="n66" value="เหตุการณ์ต่อสู้" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=center;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=16;fontColor=#52718E;fontStyle=0;strokeColor=none;fillColor=#FFFFFF;" vertex="1" parent="1">
+          <mxGeometry x="1625" y="658" width="160" height="45" as="geometry" />
+        </mxCell>
+        <mxCell id="n67" value="" style="edgeStyle=none;rounded=0;html=0;endArrow=block;endFill=1;strokeColor=#52718E;strokeWidth=2;dashed=0;jumpStyle=arc;exitX=0.0;exitY=0.8888888888888888;exitDx=0;exitDy=0;exitPerimeter=0;entryX=1.0;entryY=0.6956521739130435;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="n28" target="n16">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="1790" y="770" as="sourcePoint" />
+            <mxPoint x="1620" y="770" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="n68" value="เล่นเอฟเฟกต์จบ" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=center;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=16;fontColor=#52718E;fontStyle=0;strokeColor=none;fillColor=#FFFFFF;" vertex="1" parent="1">
+          <mxGeometry x="1626" y="782" width="158" height="42" as="geometry" />
+        </mxCell>
+        <mxCell id="n69" value="" style="edgeStyle=none;rounded=0;html=0;endArrow=block;endFill=1;strokeColor=#AC762D;strokeWidth=2;dashed=0;jumpStyle=arc;exitX=1.0;exitY=0.9130434782608695;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.0;entryY=0.3055555555555556;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="n16" target="n31">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="1620" y="820" as="sourcePoint" />
+            <mxPoint x="1790" y="1065" as="targetPoint" />
+            <Array as="points">
+              <mxPoint x="1735" y="820" />
+              <mxPoint x="1735" y="1065" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="n70" value="ผลท่า / ชนิดท่าผิด" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=center;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=16;fontColor=#AC762D;fontStyle=0;strokeColor=none;fillColor=#FFFFFF;" vertex="1" parent="1">
+          <mxGeometry x="1647" y="922" width="154" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="n71" value="" style="edgeStyle=none;rounded=0;html=0;endArrow=block;endFill=1;strokeColor=#AC762D;strokeWidth=2;dashed=0;jumpStyle=arc;exitX=1.0;exitY=0.7222222222222222;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.0;entryY=0.7222222222222222;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="n22" target="n31">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="1620" y="1140" as="sourcePoint" />
+            <mxPoint x="1790" y="1140" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="n72" value="ผลฝึก / จุดแก้ไข" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=center;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=16;fontColor=#AC762D;fontStyle=0;strokeColor=none;fillColor=#FFFFFF;" vertex="1" parent="1">
+          <mxGeometry x="1625" y="1150" width="160" height="42" as="geometry" />
+        </mxCell>
+        <mxCell id="n73" value="A / B / C = ช่องให้ทีม MediaPipe เติมชื่อข้อมูลและช่องทางเอง • ภายในกรอบ MediaPipe เว้นว่างทั้งหมด • C เป็นช่องทางภาพที่ต้องยืนยัน" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=19;fontColor=#526477;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="35" y="1274" width="2130" height="42" as="geometry" />
+        </mxCell>
+        <mxCell id="n74" value="แบบออกแบบระดับหน้าที่ ยังไม่ได้ตรวจซอร์สโค้ดล่าสุด • รายละเอียดโมดูล Unity และเงื่อนไขรับผลอยู่หน้า 2 • วิธีเติม A / B / C อยู่ใน README" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#526477;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="35" y="1320" width="2130" height="48" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="unity-page-2" name="02 Unity Responsibilities">
+    <mxGraphModel dx="2200" dy="1400" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2200" pageHeight="1400" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="n1" value="UNITY  /  MODULE RESPONSIBILITIES" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=34;fontColor=#182D43;fontStyle=1;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="35" y="20" width="2130" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="n2" value="รายละเอียดภายใน Unity เท่านั้น • ชื่อโมดูลอธิบายหน้าที่ สามารถรวมเป็นสคริปต์เดียวหรือแยกตามโค้ดจริงได้" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=22;fontColor=#526477;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="35" y="83" width="2130" height="42" as="geometry" />
+        </mxCell>
+        <mxCell id="n3" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#203B56;strokeColor=#FFFFFF;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="35" y="150" width="385" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="n4" value="โมดูล Unity" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=20;fontColor=#FFFFFF;fontStyle=1;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="49" y="155" width="357" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="n5" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#203B56;strokeColor=#FFFFFF;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="420" y="150" width="635" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="n6" value="ข้อมูลเข้า / หน้าที่" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=20;fontColor=#FFFFFF;fontStyle=1;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="434" y="155" width="607" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="n7" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#203B56;strokeColor=#FFFFFF;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="1055" y="150" width="515" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="n8" value="ข้อมูลออก" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=20;fontColor=#FFFFFF;fontStyle=1;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="1069" y="155" width="487" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="n9" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#203B56;strokeColor=#FFFFFF;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="1570" y="150" width="595" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="n10" value="เงื่อนไขสำคัญ" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=20;fontColor=#FFFFFF;fontStyle=1;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="1584" y="155" width="567" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="n11" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#F0F6FC;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="35" y="204" width="385" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n12" value="External Data Bridge" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="49" y="213" width="357" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n13" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#F0F6FC;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="420" y="204" width="635" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n14" value="ช่อง A: คำขอจาก Unity&#10;ช่อง B: รับข้อมูลจาก MediaPipe" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="434" y="213" width="607" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n15" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#F0F6FC;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="1055" y="204" width="515" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n16" value="สถานะเชื่อมต่อ / ข้อมูลที่อ่านได้" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="1069" y="213" width="487" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n17" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#F0F6FC;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="1570" y="204" width="595" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n18" value="ไม่คำนวณท่าจาก landmark ซ้ำ&#10;ไม่สมมติว่ามี endpoint คำสั่งอื่น" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="1584" y="213" width="567" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n19" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#FFFFFF;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="35" y="308" width="385" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n20" value="Input Gate &amp; Router" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="49" y="317" width="357" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n21" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#FFFFFF;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="420" y="308" width="635" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n22" value="ข้อมูลท่า / tracking / รหัสเหตุการณ์&#10;โหมดและช่วงพร้อมรับของ session" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="434" y="317" width="607" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n23" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#FFFFFF;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="1055" y="308" width="515" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n24" value="ผลจบครั้งใหม่ → เกมหรือฝึก&#10;สถานะต่อเนื่อง → UI" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="1069" y="317" width="487" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n25" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#FFFFFF;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="1570" y="308" width="595" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n26" value="ผลซ้ำ / เก่า / ยังไม่จบครั้ง ไม่เพิ่มจำนวน&#10;ไม่รับผลเมื่อพักหรือกำลังเล่นแอ็กชัน" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="1584" y="317" width="567" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n27" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#F0F6FC;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="35" y="412" width="385" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n28" value="Flow &amp; Session Controller" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="49" y="421" width="357" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n29" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#F0F6FC;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="420" y="412" width="635" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n30" value="ปุ่มเริ่ม / พัก / ต่อ / ออก / เล่นใหม่&#10;เลือกระดับและหน้าจอ" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="434" y="421" width="607" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n31" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#F0F6FC;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="1055" y="412" width="515" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n32" value="โหมด / สถานะพร้อมรับ / session ใหม่" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="1069" y="421" width="487" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n33" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#F0F6FC;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="1570" y="412" width="595" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n34" value="หน้าหลัก → ระดับ → กล้อง → กติกา&#10;→ สอนสควอท → พร้อม → เกม → ผล" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="1584" y="421" width="567" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n35" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#FFFFFF;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="35" y="516" width="385" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n36" value="Player / Camera View" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="49" y="525" width="357" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n37" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#FFFFFF;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="420" y="516" width="635" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n38" value="ช่อง C: ภาพผู้เล่นตามวิธีที่ทีมตกลง&#10;ข้อมูลพร้อม / เห็นไม่ครบจากระบบตรวจ" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="434" y="525" width="607" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n39" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#FFFFFF;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="1055" y="516" width="515" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n40" value="ภาพกล้อง + กรอบจัดตำแหน่ง&#10;ภาพผู้เล่นในฉากต่อสู้" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="1069" y="525" width="487" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n41" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#FFFFFF;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="1570" y="516" width="595" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n42" value="ไม่เปิดกล้องซ้ำกับอีกโปรเซสโดยไม่ตกลง&#10;ภาพกับผลตรวจต้องสอดคล้องกัน" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="1584" y="525" width="567" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n43" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#F0F6FC;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="35" y="620" width="385" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n44" value="Tutorial Controller" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="49" y="629" width="357" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n45" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#F0F6FC;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="420" y="620" width="635" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n46" value="คลิปตัวอย่าง / ผลจบครั้งในโหมดฝึก" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="434" y="629" width="607" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n47" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#F0F6FC;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="1055" y="620" width="515" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n48" value="ผลฝึก / จุดแก้ไข → หุ่นยนต์&#10;ลองใหม่ หรือกลับไปพร้อมเริ่มเกม" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="1069" y="629" width="487" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n49" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#F0F6FC;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="1570" y="620" width="595" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n50" value="ผลฝึกไม่รวมใน 10 ครั้งของเกม&#10;ไม่บังคับทำซ้ำจนถูกก่อนเข้าเกม" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="1584" y="629" width="567" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n51" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#FFFFFF;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="35" y="724" width="385" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n52" value="Battle / Game Manager" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="49" y="733" width="357" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n53" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#FFFFFF;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="420" y="724" width="635" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n54" value="ผลใหม่ที่จบครบครั้ง + ถูก / ผิด&#10;โหมด / ระดับ / สัญญาณเอฟเฟกต์จบ" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="434" y="733" width="607" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n55" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#FFFFFF;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="1055" y="724" width="515" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n56" value="เทิร์น / HP / เหตุการณ์ต่อสู้&#10;จำนวนครั้ง / สถิติ / ผลหลังครบเซ็ต" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="1069" y="733" width="487" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n57" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#FFFFFF;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="1570" y="724" width="595" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n58" value="โจมตี 5 ครั้ง + ป้องกัน 5 ครั้ง = 10&#10;ทั้งท่าถูกและผิดนับเมื่อจบครั้ง" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="1584" y="733" width="567" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n59" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#F0F6FC;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="35" y="828" width="385" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n60" value="Battle Rules / HP (ใน Game)" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="49" y="837" width="357" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n61" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#F0F6FC;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="420" y="828" width="635" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n62" value="เทิร์นปัจจุบัน / ผลท่า / ค่ากติกา" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="434" y="837" width="607" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n63" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#F0F6FC;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="1055" y="828" width="515" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n64" value="ถูกตอนโจมตี → โจมตีสำเร็จ&#10;ถูกตอนป้องกัน → ป้องกันสำเร็จ" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="1069" y="837" width="487" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n65" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#F0F6FC;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="1570" y="828" width="595" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n66" value="ผิด → แอ็กชันนั้นไม่สำเร็จ&#10;ค่า damage / เงื่อนไขชนะเป็นค่ากติกา" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="1584" y="837" width="567" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n67" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#FFFFFF;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="35" y="932" width="385" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n68" value="Animation / VFX / Audio" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="49" y="941" width="357" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n69" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#FFFFFF;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="420" y="932" width="635" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n70" value="เหตุการณ์โจมตี / ป้องกัน / โดนโจมตี" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="434" y="941" width="607" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n71" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#FFFFFF;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="1055" y="932" width="515" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n72" value="ภาพ / เอฟเฟกต์ / เสียง&#10;แจ้งเล่นจบ → Game Manager" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="1069" y="941" width="487" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n73" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#FFFFFF;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="1570" y="932" width="595" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n74" value="ระหว่างแอ็กชันไม่รับ squat ใหม่&#10;เมื่อเล่นจบและพร้อมจึงเปิดรับต่อ" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="1584" y="941" width="567" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n75" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#F0F6FC;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="35" y="1036" width="385" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n76" value="Robot Feedback Presenter" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="49" y="1045" width="357" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n77" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#F0F6FC;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="420" y="1036" width="635" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n78" value="ผลจบครั้ง / ชนิดท่าผิด / โหมด" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="434" y="1045" width="607" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n79" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#F0F6FC;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="1055" y="1036" width="515" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n80" value="หุ่นยนต์ผู้ช่วย / คำแนะนำ / เสียงพากย์" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="1069" y="1045" width="487" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n81" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#F0F6FC;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="1570" y="1036" width="595" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n82" value="แสดงจุดแก้ไขหลักทีละเรื่อง&#10;ใช้เฉพาะข้อผิดพลาดที่ตรวจได้จริง" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="1584" y="1045" width="567" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n83" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#FFFFFF;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="35" y="1140" width="385" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n84" value="UI / HUD / Result Screen" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="49" y="1149" width="357" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n85" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#FFFFFF;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="420" y="1140" width="635" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n86" value="ค่าจาก session, Game, tracking&#10;สถิติรวมเมื่อจบเซ็ต" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="434" y="1149" width="607" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n87" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#FFFFFF;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="1055" y="1140" width="515" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n88" value="หน้าวางกล้อง / HUD / คำสั่ง / หน้าพัก&#10;ผลลัพธ์ / ปุ่มเล่นใหม่ / กลับเมนู" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="1069" y="1149" width="487" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n89" value="" style="rounded=0;arcSize=10;whiteSpace=wrap;html=0;fillColor=#FFFFFF;strokeColor=#D6E0EA;strokeWidth=2;dashed=0;" vertex="1" parent="1">
+          <mxGeometry x="1570" y="1140" width="595" height="104" as="geometry" />
+        </mxCell>
+        <mxCell id="n90" value="ภาพผู้เล่นต่อสู้กับไคจู&#10;หุ่นยนต์ทำหน้าที่ช่วยแนะนำเท่านั้น" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=18;fontColor=#182D43;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="1584" y="1149" width="567" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n91" value="การนับหนึ่งครั้ง: รับผลการเคลื่อนไหวที่จบแล้วหนึ่งเหตุการณ์ ไม่ใช่การอ่านข้อมูลหนึ่งครั้ง • tracking หลุด / เห็นไม่ครบ / การเชื่อมต่อขาด ไม่ถือเป็นท่าผิด&#10;เก็บตัวนับใน Unity เพื่อครบ 10 ครั้ง; การแสดง HP และผลแพ้–ชนะต้องใช้ค่ากติกาของทีม โดยไม่จบเซ็ตก่อนครบจำนวน" style="text;html=0;whiteSpace=wrap;overflow=hidden;align=left;verticalAlign=middle;spacing=0;fontFamily=Noto Sans Thai;fontSize=19;fontColor=#526477;fontStyle=0;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="40" y="1267" width="2120" height="72" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
