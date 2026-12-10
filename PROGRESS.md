@@ -629,3 +629,8 @@ reviewer ตรวจซ้ำการแก้ของรอบ 6: ยืน�
 - A4 `timing.jsonl` + `wait_s` + `clip_wait_s`; `unity_rehearsal.py` ซ้อมวงจร rep->clip_ready กับคลิปจริงไม่ใช้กล้อง (วัด ~2.6-3.5 วิ/รอบที่ผิด; หมุน 90/180/270 และ set_rotate กลางเซสชันได้ MP4 ตั้งตรง)
 - A6 `unmeasured_penalized_ids` ใน `rep`; A5 อัปเดต NOTES_FOR_UNITY.md (ตรวจกับ origin/game 68464b9: U2-U6,U9-U11 แก้แล้ว, คง U1/U7/U8, เพิ่ม N1-N5) + PROTOCOL.md
 - ยังไม่ได้ทำ: วัดภาพ mirror/`--flip-source` จากกล้องจริง, ทดสอบกับ Unity จริง/กล้องสด, วัด latency ปลายทาง
+
+## 2026-12-10 — เติมผัง architecture ฝั่ง MediaPipe + PDF ภาพรวม
+- merge origin/game (2d56f15: docs/architecture ของเพื่อน)
+- `docs/architecture/Unity_System_Architecture.drawio`: เติมกรอบ MediaPipe (5 กล่อง) และช่อง A=UDP 5006 คำสั่ง / B=UDP 5005 ผลตรวจ / C=HTTP MJPEG 8766 (เส้น C เปลี่ยนเป็นเส้นทึบ เพราะใช้จริง) แก้เฉพาะส่วนของเรา **ยังไม่ได้เปิดดูใน diagrams.net** (ตรวจแค่ XML ถูกต้อง)
+- `Form_Quest_System_Architecture.pdf` เพิ่มหน้าภาพรวม Python+Unity (4 หน้า); ฝั่ง Unity อ้างจากเอกสารเพื่อน ไม่ได้เทียบซอร์ส
